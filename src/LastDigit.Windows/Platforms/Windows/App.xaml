@@ -2,7 +2,34 @@
     x:Class="LastDigit.Windows.WinUI.App"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-    xmlns:maui="using:Microsoft.Maui"
-    xmlns:local="using:LastDigit.Windows.WinUI">
+    xmlns:maui="using:Microsoft.Maui">
 
+    <!--
+      Timeline scrollbar: as thin as possible yet usable, with strong contrast against the dark bar.
+      WinUI shows a hairline "panning" indicator that widens to ScrollBarSize under the mouse.
+    -->
+    <maui:MauiWinUIApplication.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.ThemeDictionaries>
+                <ResourceDictionary x:Key="Default">
+                    <x:Double x:Key="ScrollBarSize">8</x:Double>
+                    <SolidColorBrush x:Key="ScrollBarPanningThumbBackground" Color="#F2F2F5" />
+                    <SolidColorBrush x:Key="ScrollBarThumbFill" Color="#E6E6EA" />
+                    <SolidColorBrush x:Key="ScrollBarThumbFillPointerOver" Color="#FFFFFF" />
+                    <SolidColorBrush x:Key="ScrollBarThumbFillPressed" Color="#C084FC" />
+                    <SolidColorBrush x:Key="ScrollBarTrackFill" Color="#50000000" />
+                    <SolidColorBrush x:Key="ScrollBarTrackFillPointerOver" Color="#80000000" />
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="Dark">
+                    <x:Double x:Key="ScrollBarSize">8</x:Double>
+                    <SolidColorBrush x:Key="ScrollBarPanningThumbBackground" Color="#F2F2F5" />
+                    <SolidColorBrush x:Key="ScrollBarThumbFill" Color="#E6E6EA" />
+                    <SolidColorBrush x:Key="ScrollBarThumbFillPointerOver" Color="#FFFFFF" />
+                    <SolidColorBrush x:Key="ScrollBarThumbFillPressed" Color="#C084FC" />
+                    <SolidColorBrush x:Key="ScrollBarTrackFill" Color="#50000000" />
+                    <SolidColorBrush x:Key="ScrollBarTrackFillPointerOver" Color="#80000000" />
+                </ResourceDictionary>
+            </ResourceDictionary.ThemeDictionaries>
+        </ResourceDictionary>
+    </maui:MauiWinUIApplication.Resources>
 </maui:MauiWinUIApplication>

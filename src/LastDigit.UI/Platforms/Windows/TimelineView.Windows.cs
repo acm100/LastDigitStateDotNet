@@ -31,6 +31,9 @@ public sealed partial class TimelineView
         if (scroll.Handler?.PlatformView is WinScrollViewer viewer)
         {
             viewer.AddHandler(UIElement.PointerWheelChangedEvent, new PointerEventHandler(OnWheel), handledEventsToo: true);
+            // Not a keyboard stop: otherwise it takes focus on activation and WinUI draws a focus rectangle around it.
+            viewer.IsTabStop = false;
+            viewer.UseSystemFocusVisuals = false;
             _hooked = viewer;
         }
     }

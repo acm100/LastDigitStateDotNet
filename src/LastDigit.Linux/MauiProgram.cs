@@ -1,5 +1,8 @@
 using LastDigit.Deriv;
+using LastDigit.Linux.Docking;
 using LastDigit.UI;
+using LastDigit.UI.Services;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace LastDigit.Linux;
 
@@ -13,7 +16,8 @@ public static class MauiProgram
 
         builder.Services
             .AddDerivTickFeed()
-            .AddLastDigitUi();
+            .AddLastDigitUi()
+            .AddSingleton<IScreenDock, LinuxScreenDock>();
 
         return builder.Build();
     }

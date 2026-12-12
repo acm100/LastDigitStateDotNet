@@ -1,5 +1,7 @@
 using LastDigit.Deriv;
 using LastDigit.UI;
+using LastDigit.UI.Services;
+using LastDigit.Windows.Docking;
 using Microsoft.Extensions.Logging;
 
 namespace LastDigit.Windows;
@@ -14,7 +16,8 @@ public static class MauiProgram
 
         builder.Services
             .AddDerivTickFeed()
-            .AddLastDigitUi();
+            .AddLastDigitUi()
+            .AddSingleton<IScreenDock, WindowsAppBarDock>();
 
 #if DEBUG
         builder.Logging.AddDebug();

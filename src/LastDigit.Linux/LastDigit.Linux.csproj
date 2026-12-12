@@ -9,6 +9,7 @@
     <OutputType>Exe</OutputType>
     <RootNamespace>LastDigit.Linux</RootNamespace>
     <AssemblyName>lastdigit</AssemblyName>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
 
   <ItemGroup>

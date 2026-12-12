@@ -13,5 +13,6 @@
   <Folder Name="/docs/">
     <File Path="GLOSSARY.md" />
     <File Path="docs/adr/0001-maui-with-experimental-gtk4-for-linux.md" />
+    <File Path="docs/adr/0002-deriv-new-public-endpoint-without-app-id.md" />
   </Folder>
 </Solution>
