@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!--
+  Digit Timelines: one Timeline per digit 0–9 over the same ticks and Timeline Length as the bar.
+  Shares the BarViewModel with the bar, so the length, the Selected Digit and the cells stay in step.
+  The ten rows are drawn by one TimelineView, so they scroll together.
+-->
+<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             xmlns:vm="clr-namespace:LastDigit.Presentation;assembly=LastDigit.Presentation"
+             xmlns:controls="clr-namespace:LastDigit.UI.Controls"
+             xmlns:ui="clr-namespace:LastDigit.UI"
+             x:Class="LastDigit.UI.Views.DigitTimelinesPage"
+             x:DataType="vm:BarViewModel"
+             Title="Digit Timelines"
+             BackgroundColor="{x:Static ui:Palette.Background}">
+
+    <Grid RowDefinitions="Auto,*" RowSpacing="8" Padding="10">
+
+        <HorizontalStackLayout Spacing="10">
+            <Picker WidthRequest="110"
+                    FontSize="12"
+                    VerticalOptions="Center"
+                    TextColor="{x:Static ui:Palette.Foreground}"
+                    BackgroundColor="{x:Static ui:Palette.CellBackground}"
+                    ItemsSource="{Binding TimelineLengths}"
+                    SelectedItem="{Binding SelectedTimelineLength}"
+                    ItemDisplayBinding="{Binding ., StringFormat='{0} ticks', x:DataType=x:Int32}" />
+            <Label Text="Oldest on the left, newest on the right · click a digit to select it"
+                   FontSize="12"
+                   VerticalOptions="Center"
+                   TextColor="{x:Static ui:Palette.Muted}" />
+        </HorizontalStackLayout>
+
+        <Grid Grid.Row="1" ColumnDefinitions="120,*" ColumnSpacing="8">
+            <!-- Cells 0–9, one per row, aligned with the ten timeline rows -->
+            <FlexLayout Grid.Column="0"
+                        Direction="Column"
+                        AlignItems="Stretch"
+                        BindableLayout.ItemsSource="{Binding Digits}">
+                <BindableLayout.ItemTemplate>
+                    <DataTemplate x:DataType="vm:DigitCellViewModel">
+                        <controls:DigitCellView FlexLayout.Grow="1" FlexLayout.Basis="0" Margin="0,2" />
+                    </DataTemplate>
+                </BindableLayout.ItemTemplate>
+            </FlexLayout>
+
+            <controls:TimelineView Grid.Column="1" Timeline="{Binding Timeline}" AllDigits="True" />
+        </Grid>
+    </Grid>
+</ContentPage>

@@ -32,8 +32,10 @@ public interface IFolderOpener
     void Open(string path);
 }
 
-/// <summary>Opens (or brings forward) the log window.</summary>
-public interface ILogWindowService
+/// <summary>The bar's extra windows. Each exists at most once; showing an open one brings it forward.</summary>
+public interface IAppWindows
 {
-    void Show();
+    void ShowLog();
+
+    void ShowDigitTimelines();
 }

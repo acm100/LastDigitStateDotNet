@@ -21,8 +21,8 @@ public partial class App : Application
     {
         var window = new Window(_services.GetRequiredService<BarPage>()) { Title = "Last Digit" };
         _services.GetRequiredService<IScreenDock>().Attach(window);
-        // The bar is the app: when it closes, the log window goes too, so the process can end.
-        window.Destroying += (_, _) => _services.GetRequiredService<LogWindowService>().Close();
+        // The bar is the app: when it closes, its extra windows go too, so the process can end.
+        window.Destroying += (_, _) => _services.GetRequiredService<AppWindows>().CloseAll();
         return window;
     }
 }

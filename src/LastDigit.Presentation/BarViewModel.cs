@@ -20,7 +20,7 @@ public sealed partial class BarViewModel : ObservableObject, IDisposable
     private readonly ISettingsStore _settings;
     private readonly TimeProvider _time;
     private readonly ILogger<BarViewModel> _logger;
-    private readonly ILogWindowService _logWindow;
+    private readonly IAppWindows _windows;
 
     // UI-thread state.
     private TickWindow? _window;
@@ -38,14 +38,14 @@ public sealed partial class BarViewModel : ObservableObject, IDisposable
         ISettingsStore settings,
         TimeProvider time,
         ILogger<BarViewModel> logger,
-        ILogWindowService logWindow)
+        IAppWindows windows)
     {
         _feed = feed;
         _ui = ui;
         _settings = settings;
         _time = time;
         _logger = logger;
-        _logWindow = logWindow;
+        _windows = windows;
         _connection = feed.State;
 
         Digits = [.. Enumerable.Range(0, 10).Select(d => new DigitCellViewModel(d))];
@@ -101,7 +101,11 @@ public sealed partial class BarViewModel : ObservableObject, IDisposable
 
     /// <summary>Clicking the status bulb opens the log window.</summary>
     [RelayCommand]
-    private void ShowLog() => _logWindow.Show();
+    private void ShowLog() => _windows.ShowLog();
+
+    /// <summary>The button next to the Timeline Length box opens the Digit Timelines window.</summary>
+    [RelayCommand]
+    private void ShowDigitTimelines() => _windows.ShowDigitTimelines();
 
     [RelayCommand]
     private void SelectDigit(int digit)

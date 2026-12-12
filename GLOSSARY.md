@@ -46,6 +46,10 @@ _Avoid_: Chart, history bar, strip
 How many of the most recent **Ticks** the **Timeline** shows and the **Digit Frequencies** are counted over: 50, 100, 250, 500, 750 or 1000.
 _Avoid_: Span, zoom, range, period
 
+**Digit Timelines**:
+A separate view with one **Timeline** for each digit 0–9, over the same **Ticks** and **Timeline Length**, so every **Tick** marks exactly one of the ten lines.
+_Avoid_: Overview, board, grid, all timelines
+
 **Feed Status**:
 Whether **Ticks** are currently arriving from Deriv: live, waiting (connecting, loading, or quiet for too long), or down.
 _Avoid_: Connection state, health

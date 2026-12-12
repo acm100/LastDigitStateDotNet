@@ -17,6 +17,11 @@ public sealed partial class TimelineView : ContentView
         nameof(Timeline), typeof(TimelineViewModel), typeof(TimelineView),
         propertyChanged: (b, o, n) => ((TimelineView)b).OnTimelineChanged(o as TimelineViewModel, n as TimelineViewModel));
 
+    /// <summary>Draw one row per digit 0–9 (Digit Timelines) instead of the Selected Digit's single line.</summary>
+    public static readonly BindableProperty AllDigitsProperty = BindableProperty.Create(
+        nameof(AllDigits), typeof(bool), typeof(TimelineView), false,
+        propertyChanged: (b, _, n) => ((TimelineView)b).OnAllDigitsChanged((bool)n));
+
     private readonly TimelineDrawable _drawable = new();
     private readonly GraphicsView _canvas;
     private readonly Grid _host;
@@ -43,6 +48,12 @@ public sealed partial class TimelineView : ContentView
     /// <summary>Platform hook: lets the ordinary (vertical) mouse wheel scroll the line sideways.</summary>
     partial void OnScrollHandlerChanged(ScrollView scroll);
 
+    public bool AllDigits
+    {
+        get => (bool)GetValue(AllDigitsProperty);
+        set => SetValue(AllDigitsProperty, value);
+    }
+
     public TimelineViewModel? Timeline
     {
         get => (TimelineViewModel?)GetValue(TimelineProperty);
@@ -66,6 +77,12 @@ public sealed partial class TimelineView : ContentView
     private double LineWidth => Capacity * SlotWidth;
 
     private double MaxScrollX => Math.Max(0, _host.Width - _scroll.Width);
+
+    private void OnAllDigitsChanged(bool allDigits)
+    {
+        _drawable.AllDigits = allDigits;
+        _canvas.Invalidate();
+    }
 
     private void OnTimelineChanged(TimelineViewModel? old, TimelineViewModel? current)
     {

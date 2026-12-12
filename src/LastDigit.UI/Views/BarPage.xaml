@@ -16,8 +16,6 @@
              Padding="0">
 
     <ContentPage.Resources>
-        <conv:DigitCellBackgroundConverter x:Key="CellBackground" />
-        <conv:SelectionToStrokeConverter x:Key="SelectionToStroke" />
         <conv:SymbolShortNameConverter x:Key="SymbolShortName" />
         <conv:FeedStatusToColorConverter x:Key="StatusToColor" />
     </ContentPage.Resources>
@@ -25,6 +23,7 @@
     <Grid RowDefinitions="4*,6*" RowSpacing="2" Padding="6,2,6,3">
         <FlyoutBase.ContextFlyout>
             <MenuFlyout>
+                <MenuFlyoutItem Text="Show digit timelines" Clicked="OnShowDigitTimelinesClicked" />
                 <MenuFlyoutItem Text="Show log" Clicked="OnShowLogClicked" />
                 <MenuFlyoutSeparator />
                 <MenuFlyoutItem Text="Exit" Clicked="OnExitClicked" />
@@ -34,7 +33,7 @@
         <!-- Timeline of the Selected Digit over the Tick Window -->
         <controls:TimelineView Grid.Row="0" Timeline="{Binding Timeline}" />
 
-        <Grid Grid.Row="1" ColumnDefinitions="Auto,Auto,*,Auto" ColumnSpacing="8">
+        <Grid Grid.Row="1" ColumnDefinitions="Auto,Auto,Auto,*,Auto" ColumnSpacing="8">
 
             <!-- Observed Symbol -->
             <Picker Grid.Column="0"
@@ -58,48 +57,36 @@
                     SelectedItem="{Binding SelectedTimelineLength}"
                     ItemDisplayBinding="{Binding ., StringFormat='{0} ticks', x:DataType=x:Int32}" />
 
+            <!-- Opens the Digit Timelines window -->
+            <Button Grid.Column="2"
+                    Text="≡"
+                    FontSize="18"
+                    Padding="0"
+                    WidthRequest="32"
+                    HeightRequest="30"
+                    MinimumWidthRequest="32"
+                    MinimumHeightRequest="30"
+                    CornerRadius="4"
+                    VerticalOptions="Center"
+                    TextColor="{x:Static ui:Palette.Foreground}"
+                    BackgroundColor="{x:Static ui:Palette.CellBackground}"
+                    Command="{Binding ShowDigitTimelinesCommand}"
+                    ToolTipProperties.Text="Digit timelines" />
+
             <!-- Digit Frequencies 0–9; tap to select -->
-            <FlexLayout Grid.Column="2"
+            <FlexLayout Grid.Column="3"
                         Direction="Row"
                         AlignItems="Stretch"
                         BindableLayout.ItemsSource="{Binding Digits}">
                 <BindableLayout.ItemTemplate>
                     <DataTemplate x:DataType="vm:DigitCellViewModel">
-                        <Border FlexLayout.Grow="1"
-                                FlexLayout.Basis="0"
-                                Margin="2,0"
-                                Padding="4,0"
-                                StrokeThickness="2"
-                                StrokeShape="RoundRectangle 4"
-                                Stroke="{Binding IsSelected, Converter={StaticResource SelectionToStroke}}">
-                            <!-- Lowest frequency green, highest red, otherwise the warm/cool tint -->
-                            <Border.BackgroundColor>
-                                <MultiBinding Converter="{StaticResource CellBackground}">
-                                    <Binding Path="Rank" />
-                                    <Binding Path="Deviation" />
-                                </MultiBinding>
-                            </Border.BackgroundColor>
-                            <Border.GestureRecognizers>
-                                <TapGestureRecognizer
-                                    Command="{Binding SelectDigitCommand, Source={RelativeSource AncestorType={x:Type vm:BarViewModel}}, x:DataType=vm:BarViewModel}"
-                                    CommandParameter="{Binding Digit}" />
-                            </Border.GestureRecognizers>
-                            <HorizontalStackLayout Spacing="8" HorizontalOptions="Center" VerticalOptions="Center">
-                                <Label Text="{Binding Digit}"
-                                       FontSize="14"
-                                       FontAttributes="Bold"
-                                       TextColor="{x:Static ui:Palette.Foreground}" />
-                                <Label Text="{Binding PercentageText}"
-                                       FontSize="14"
-                                       TextColor="{x:Static ui:Palette.Foreground}" />
-                            </HorizontalStackLayout>
-                        </Border>
+                        <controls:DigitCellView FlexLayout.Grow="1" FlexLayout.Basis="0" Margin="2,0" />
                     </DataTemplate>
                 </BindableLayout.ItemTemplate>
             </FlexLayout>
 
             <!-- Feed Status bulb; click for the log window. The transparent grid enlarges the click target. -->
-            <Grid Grid.Column="3"
+            <Grid Grid.Column="4"
                   WidthRequest="28"
                   BackgroundColor="Transparent"
                   ToolTipProperties.Text="{Binding StatusDescription, StringFormat='{0} · click for log'}">

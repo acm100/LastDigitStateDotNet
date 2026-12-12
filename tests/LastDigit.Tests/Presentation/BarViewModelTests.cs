@@ -14,10 +14,10 @@ public sealed class BarViewModelTests : IDisposable
     private readonly FakeTimeProvider _time = new(new DateTimeOffset(2026, 12, 12, 12, 0, 0, TimeSpan.Zero));
     private readonly FakeTickFeed _feed = new() { Symbols = () => [R10, R50, R100] };
     private readonly MemorySettings _settings = new();
-    private readonly FakeLogWindow _logWindow = new();
+    private readonly FakeAppWindows _windows = new();
     private BarViewModel? _vm;
 
-    private BarViewModel Vm => _vm ??= new BarViewModel(_feed, new ImmediateDispatcher(), _settings, _time, NullLogger<BarViewModel>.Instance, _logWindow);
+    private BarViewModel Vm => _vm ??= new BarViewModel(_feed, new ImmediateDispatcher(), _settings, _time, NullLogger<BarViewModel>.Instance, _windows);
 
     public void Dispose() => _vm?.Dispose();
 
@@ -208,7 +208,26 @@ public sealed class BarViewModelTests : IDisposable
     {
         Vm.ShowLogCommand.Execute(null);
 
-        Assert.Equal(1, _logWindow.Shown);
+        Assert.Equal(1, _windows.LogShown);
+    }
+
+    [Fact]
+    public void The_digit_timelines_button_opens_that_window()
+    {
+        Vm.ShowDigitTimelinesCommand.Execute(null);
+
+        Assert.Equal(1, _windows.DigitTimelinesShown);
+    }
+
+    [Fact]
+    public async Task Each_slot_reports_its_tick_digit_for_the_digit_timelines()
+    {
+        await StartStreaming(4, 8, 1);
+        Vm.SelectedTimelineLength = 50;
+
+        Assert.Equal([4, 8, 1], new[] { 47, 48, 49 }.Select(s => Vm.Timeline.DigitAt(s)));
+        Assert.Null(Vm.Timeline.DigitAt(46));   // older than the oldest held tick
+        Assert.Null(Vm.Timeline.DigitAt(50));   // past the newest
     }
 
     [Fact]

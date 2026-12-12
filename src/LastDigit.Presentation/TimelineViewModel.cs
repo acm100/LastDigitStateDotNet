@@ -32,13 +32,16 @@ public sealed class TimelineViewModel
     /// <summary>Raised on the UI thread whenever the drawing is out of date.</summary>
     public event EventHandler<TimelineChangeKind>? Changed;
 
-    /// <summary>Whether the tick in slot <paramref name="slot"/> (0 = oldest slot) is a mark.</summary>
-    public bool IsMark(int slot)
+    /// <summary>Whether the tick in slot <paramref name="slot"/> (0 = oldest slot) is a mark of the Selected Digit.</summary>
+    public bool IsMark(int slot) => DigitAt(slot) == SelectedDigit;
+
+    /// <summary>Last digit of the tick in slot <paramref name="slot"/>, or null for an empty slot.</summary>
+    public int? DigitAt(int slot)
     {
         var ticks = Ticks;
         // Slot Length-1 is the newest held tick; slots before the oldest held one stay empty.
         var index = ticks.Count - Length + slot;
-        return slot >= 0 && slot < Length && index >= 0 && index < ticks.Count && ticks[index].LastDigit == SelectedDigit;
+        return slot >= 0 && slot < Length && index >= 0 && index < ticks.Count ? ticks[index].LastDigit : null;
     }
 
     internal void Show(TickWindow? window)

@@ -68,11 +68,15 @@ internal sealed class MemorySettings : ISettingsStore
     public void SetString(string key, string value) => Values[key] = value;
 }
 
-internal sealed class FakeLogWindow : ILogWindowService
+internal sealed class FakeAppWindows : IAppWindows
 {
-    public int Shown { get; private set; }
+    public int LogShown { get; private set; }
 
-    public void Show() => Shown++;
+    public int DigitTimelinesShown { get; private set; }
+
+    public void ShowLog() => LogShown++;
+
+    public void ShowDigitTimelines() => DigitTimelinesShown++;
 }
 
 internal sealed class FakeClipboard : IClipboardService

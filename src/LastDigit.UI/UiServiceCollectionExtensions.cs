@@ -24,13 +24,14 @@ public static class UiServiceCollectionExtensions
         services.AddSingleton(_ => new RollingLogFile(RollingLogFile.DefaultDirectory()));
         services.AddSingleton<ILoggerProvider, AppLoggerProvider>();
 
-        // Log window.
+        // Extra windows: log and Digit Timelines.
         services.AddSingleton<IClipboardService, ClipboardService>();
         services.AddSingleton<IFolderOpener, ShellFolderOpener>();
-        services.AddSingleton<LogWindowService>();
-        services.AddSingleton<ILogWindowService>(sp => sp.GetRequiredService<LogWindowService>());
+        services.AddSingleton<AppWindows>();
+        services.AddSingleton<IAppWindows>(sp => sp.GetRequiredService<AppWindows>());
         services.AddSingleton<LogViewModel>();
         services.AddTransient<LogPage>();
+        services.AddTransient<DigitTimelinesPage>();
         return services;
     }
 }
