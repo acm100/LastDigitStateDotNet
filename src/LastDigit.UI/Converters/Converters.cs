@@ -61,3 +61,23 @@ public sealed class LogLevelToColorConverter : IValueConverter
     public object? ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
         throw new NotSupportedException();
 }
+
+/// <summary>
+/// [Rank, Deviation] → cell background: green for the lowest frequency, red for the highest,
+/// otherwise the warm/cool deviation tint.
+/// </summary>
+public sealed class DigitCellBackgroundConverter : IMultiValueConverter
+{
+    private static readonly DeviationToColorConverter Tint = new();
+
+    public object? Convert(object?[] values, Type targetType, object? parameter, CultureInfo culture) =>
+        (values.Length > 0 ? values[0] : null) switch
+        {
+            LastDigit.Presentation.DigitRank.Lowest => Palette.LowestCell,
+            LastDigit.Presentation.DigitRank.Highest => Palette.HighestCell,
+            _ => Tint.Convert(values.Length > 1 ? values[1] : null, targetType, parameter, culture),
+        };
+
+    public object?[] ConvertBack(object? value, Type[] targetTypes, object? parameter, CultureInfo culture) =>
+        throw new NotSupportedException();
+}

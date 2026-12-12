@@ -213,4 +213,39 @@ public sealed class BarViewModelTests : IDisposable
 
         Assert.Equal(1, _logWindow.Shown);
     }
+
+    [Fact]
+    public async Task Lowest_and_highest_digits_are_ranked_and_ties_share_the_rank()
+    {
+        // Every digit once, then 3 twice more and 7 twice more: 3 and 7 highest; the others tie for lowest.
+        await StartStreaming(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 3, 7, 3, 7, 5);
+
+        Assert.Equal(DigitRank.Highest, Vm.Digits[3].Rank);
+        Assert.Equal(DigitRank.Highest, Vm.Digits[7].Rank);
+        Assert.Equal(DigitRank.Middle, Vm.Digits[5].Rank);
+        Assert.All(new[] { 0, 1, 2, 4, 6, 8, 9 }, d => Assert.Equal(DigitRank.Lowest, Vm.Digits[d].Rank));
+    }
+
+    [Fact]
+    public async Task Ranks_follow_live_ticks()
+    {
+        await StartStreaming(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 4);
+        Assert.Equal(DigitRank.Highest, Vm.Digits[4].Rank);
+
+        _feed.SendTick(TickOf(R100, 100, 6), _time.GetUtcNow());
+
+        Assert.Equal(DigitRank.Highest, Vm.Digits[6].Rank);
+        Assert.Equal(DigitRank.Highest, Vm.Digits[4].Rank);
+        Assert.Equal(DigitRank.Lowest, Vm.Digits[0].Rank);
+    }
+
+    [Fact]
+    public async Task Nothing_is_ranked_without_data_or_when_all_digits_are_equal()
+    {
+        Assert.All(Vm.Digits, c => Assert.Equal(DigitRank.Middle, c.Rank));
+
+        await StartStreaming(0, 1, 2, 3, 4, 5, 6, 7, 8, 9);
+
+        Assert.All(Vm.Digits, c => Assert.Equal(DigitRank.Middle, c.Rank));
+    }
 }

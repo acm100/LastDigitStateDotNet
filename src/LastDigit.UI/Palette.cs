@@ -21,6 +21,10 @@ public static class Palette
     /// <summary>Strongest tint opacity, reached at ±2 percentage points; kept subtle.</summary>
     public const float MaxTintAlpha = 0.42f;
 
+    /// <summary>Cell of the digit with the lowest (green) and highest (red) frequency; dark enough for white text.</summary>
+    public static readonly Color LowestCell = Color.FromArgb("#2E7D46");
+    public static readonly Color HighestCell = Color.FromArgb("#B3363B");
+
     public static readonly Color Live = Color.FromArgb("#3CCB5A");
     public static readonly Color Waiting = Color.FromArgb("#F2B43C");
     public static readonly Color Down = Color.FromArgb("#E5484D");

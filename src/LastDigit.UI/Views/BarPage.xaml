@@ -16,7 +16,7 @@
              Padding="0">
 
     <ContentPage.Resources>
-        <conv:DeviationToColorConverter x:Key="DeviationToColor" />
+        <conv:DigitCellBackgroundConverter x:Key="CellBackground" />
         <conv:SelectionToStrokeConverter x:Key="SelectionToStroke" />
         <conv:FeedStatusToColorConverter x:Key="StatusToColor" />
     </ContentPage.Resources>
@@ -59,8 +59,14 @@
                                 Padding="4,0"
                                 StrokeThickness="2"
                                 StrokeShape="RoundRectangle 4"
-                                BackgroundColor="{Binding Deviation, Converter={StaticResource DeviationToColor}}"
                                 Stroke="{Binding IsSelected, Converter={StaticResource SelectionToStroke}}">
+                            <!-- Lowest frequency green, highest red, otherwise the warm/cool tint -->
+                            <Border.BackgroundColor>
+                                <MultiBinding Converter="{StaticResource CellBackground}">
+                                    <Binding Path="Rank" />
+                                    <Binding Path="Deviation" />
+                                </MultiBinding>
+                            </Border.BackgroundColor>
                             <Border.GestureRecognizers>
                                 <TapGestureRecognizer
                                     Command="{Binding SelectDigitCommand, Source={RelativeSource AncestorType={x:Type vm:BarViewModel}}, x:DataType=vm:BarViewModel}"

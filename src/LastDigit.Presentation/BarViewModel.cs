@@ -173,6 +173,16 @@ public sealed partial class BarViewModel : ObservableObject, IDisposable
         var statistics = _window?.GetStatistics() ?? DigitStatistics.FromCounts(new int[10]);
         foreach (var cell in Digits)
             cell.Update(statistics[cell.Digit]);
+
+        var counts = Digits.Select(c => c.Count).ToArray();
+        int min = counts.Min(), max = counts.Max();
+        foreach (var cell in Digits)
+        {
+            cell.Rank = min == max ? DigitRank.Middle   // no data, or all equal: nothing stands out
+                : cell.Count == min ? DigitRank.Lowest
+                : cell.Count == max ? DigitRank.Highest
+                : DigitRank.Middle;
+        }
     }
 
     private void UpdateStatus()

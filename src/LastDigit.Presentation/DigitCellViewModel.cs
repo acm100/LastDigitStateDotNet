@@ -42,6 +42,10 @@ public sealed partial class DigitCellViewModel : ObservableObject
     [ObservableProperty]
     public partial bool IsSelected { get; set; }
 
+    /// <summary>Whether this digit currently has the lowest or the highest Digit Frequency (ties share it).</summary>
+    [ObservableProperty]
+    public partial DigitRank Rank { get; internal set; }
+
     internal void Update(DigitFrequency frequency)
     {
         Percentage = frequency.Percentage;
@@ -52,4 +56,13 @@ public sealed partial class DigitCellViewModel : ObservableObject
 
     public static double DeviationOf(double? percentage) =>
         percentage is { } p ? Math.Clamp((p - Expected) / FullTintAt, -1.0, 1.0) : 0.0;
+}
+
+/// <summary>Where a digit's frequency stands among the ten.</summary>
+public enum DigitRank
+{
+    /// <summary>Neither extreme, or no data, or all ten equal.</summary>
+    Middle,
+    Lowest,
+    Highest,
 }
