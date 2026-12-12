@@ -3,14 +3,14 @@ using LastDigit.Presentation;
 namespace LastDigit.UI.Controls;
 
 /// <summary>
-/// The Timeline strip: 2 physical pixels per tick slot. When that is wider than the bar it scrolls
-/// horizontally (mouse wheel, scrollbar); when narrower it is right-aligned so the newest tick is always
-/// at the same edge. At the newest end the view follows new ticks; scrolled back, it keeps showing the
-/// same ticks while they move left.
+/// The Timeline strip, always as wide as the bar. Each tick slot gets an equal share of the width, but
+/// never less than 2 physical pixels: when the bar is too narrow for that, the line overflows and scrolls
+/// horizontally (mouse wheel, scrollbar). At the newest end the view follows new ticks; scrolled back,
+/// it keeps showing the same ticks while they move left.
 /// </summary>
 public sealed partial class TimelineView : ContentView
 {
-    /// <summary>Physical pixels per tick (agreed: 2).</summary>
+    /// <summary>Narrowest tick slot, in physical pixels (agreed: 2).</summary>
     public const double PhysicalPixelsPerTick = 2.0;
 
     public static readonly BindableProperty TimelineProperty = BindableProperty.Create(
@@ -25,7 +25,7 @@ public sealed partial class TimelineView : ContentView
 
     public TimelineView()
     {
-        _canvas = new GraphicsView { Drawable = _drawable, HorizontalOptions = LayoutOptions.End };
+        _canvas = new GraphicsView { Drawable = _drawable };
         _host = new Grid { Children = { _canvas } };
         _scroll = new ScrollView
         {
@@ -58,9 +58,12 @@ public sealed partial class TimelineView : ContentView
         }
     }
 
-    private double SlotWidth => PhysicalPixelsPerTick / Density;
+    private int Capacity => Timeline?.Capacity ?? 1000;
 
-    private double LineWidth => (Timeline?.Capacity ?? 1000) * SlotWidth;
+    /// <summary>Fill the bar's width, but not below the minimum slot.</summary>
+    private double SlotWidth => Math.Max(PhysicalPixelsPerTick / Density, Width / Capacity);
+
+    private double LineWidth => Capacity * SlotWidth;
 
     private double MaxScrollX => Math.Max(0, _host.Width - _scroll.Width);
 
@@ -89,9 +92,10 @@ public sealed partial class TimelineView : ContentView
             return;
 
         _drawable.SlotWidth = (float)SlotWidth;
+        _drawable.Density = (float)Density;
         _canvas.WidthRequest = LineWidth;
         _canvas.HeightRequest = Height;
-        _host.WidthRequest = Math.Max(Width, LineWidth); // narrower line: right-aligned inside the host
+        _host.WidthRequest = LineWidth;
         _host.HeightRequest = Height;
         _canvas.Invalidate();
 

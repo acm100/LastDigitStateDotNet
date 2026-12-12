@@ -13,6 +13,9 @@ internal sealed class TimelineDrawable : IDrawable
     /// <summary>Width of one tick's slot, in device-independent units.</summary>
     public float SlotWidth { get; set; } = 2f;
 
+    /// <summary>Physical pixels per unit; mark edges are snapped to whole pixels so they stay crisp.</summary>
+    public float Density { get; set; } = 1f;
+
     public void Draw(ICanvas canvas, RectF dirtyRect)
     {
         canvas.Antialias = false;
@@ -45,9 +48,13 @@ internal sealed class TimelineDrawable : IDrawable
             }
             else if (!isMark && runStart >= 0)
             {
-                canvas.FillRectangle(runStart * SlotWidth, top, (slot - runStart) * SlotWidth, markHeight);
+                var left = Snap(runStart * SlotWidth);
+                canvas.FillRectangle(left, top, Snap(slot * SlotWidth) - left, markHeight);
                 runStart = -1;
             }
         }
     }
+
+    /// <summary>Rounds a position to the nearest physical pixel boundary.</summary>
+    private float Snap(float units) => MathF.Round(units * Density) / Density;
 }
