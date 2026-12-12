@@ -1,7 +1,9 @@
 using LastDigit.Presentation;
+using LastDigit.Presentation.Logging;
 using LastDigit.UI.Services;
 using LastDigit.UI.Views;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
 
 namespace LastDigit.UI;
 
@@ -16,6 +18,19 @@ public static class UiServiceCollectionExtensions
         services.AddSingleton<ISettingsStore, PreferencesSettingsStore>();
         services.AddSingleton<BarViewModel>();
         services.AddSingleton<BarPage>();
+
+        // Logging: every logger also feeds the log window's book and the rolling file.
+        services.AddSingleton<LogBook>();
+        services.AddSingleton(_ => new RollingLogFile(RollingLogFile.DefaultDirectory()));
+        services.AddSingleton<ILoggerProvider, AppLoggerProvider>();
+
+        // Log window.
+        services.AddSingleton<IClipboardService, ClipboardService>();
+        services.AddSingleton<IFolderOpener, ShellFolderOpener>();
+        services.AddSingleton<LogWindowService>();
+        services.AddSingleton<ILogWindowService>(sp => sp.GetRequiredService<LogWindowService>());
+        services.AddSingleton<LogViewModel>();
+        services.AddTransient<LogPage>();
         return services;
     }
 }

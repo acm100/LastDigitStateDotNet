@@ -21,6 +21,7 @@ public sealed partial class BarViewModel : ObservableObject, IDisposable
     private readonly ISettingsStore _settings;
     private readonly TimeProvider _time;
     private readonly ILogger<BarViewModel> _logger;
+    private readonly ILogWindowService _logWindow;
 
     // UI-thread state.
     private TickWindow? _window;
@@ -36,13 +37,15 @@ public sealed partial class BarViewModel : ObservableObject, IDisposable
         IUiDispatcher ui,
         ISettingsStore settings,
         TimeProvider time,
-        ILogger<BarViewModel> logger)
+        ILogger<BarViewModel> logger,
+        ILogWindowService logWindow)
     {
         _feed = feed;
         _ui = ui;
         _settings = settings;
         _time = time;
         _logger = logger;
+        _logWindow = logWindow;
         _connection = feed.State;
 
         Digits = [.. Enumerable.Range(0, 10).Select(d => new DigitCellViewModel(d))];
@@ -90,6 +93,10 @@ public sealed partial class BarViewModel : ObservableObject, IDisposable
         await _feed.StartAsync(SelectedSymbol, cancellationToken).ConfigureAwait(false);
         await LoadSymbolsAsync(cancellationToken).ConfigureAwait(false);
     }
+
+    /// <summary>Clicking the status bulb opens the log window.</summary>
+    [RelayCommand]
+    private void ShowLog() => _logWindow.Show();
 
     [RelayCommand]
     private void SelectDigit(int digit)

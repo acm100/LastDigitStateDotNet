@@ -46,3 +46,18 @@ public sealed class FeedStatusToColorConverter : IValueConverter
     public object? ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
         throw new NotSupportedException();
 }
+
+/// <summary>Log level → text colour in the log window.</summary>
+public sealed class LogLevelToColorConverter : IValueConverter
+{
+    public object? Convert(object? value, Type targetType, object? parameter, CultureInfo culture) => value switch
+    {
+        Microsoft.Extensions.Logging.LogLevel.Error or Microsoft.Extensions.Logging.LogLevel.Critical => Palette.Down,
+        Microsoft.Extensions.Logging.LogLevel.Warning => Palette.Waiting,
+        Microsoft.Extensions.Logging.LogLevel.Information => Palette.Foreground,
+        _ => Palette.Muted,
+    };
+
+    public object? ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+        throw new NotSupportedException();
+}

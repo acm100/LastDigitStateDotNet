@@ -33,5 +33,7 @@ public partial class BarPage : ContentPage
         }
     }
 
+    private void OnShowLogClicked(object? sender, EventArgs e) => _viewModel.ShowLogCommand.Execute(null);
+
     private void OnExitClicked(object? sender, EventArgs e) => Application.Current?.Quit();
 }

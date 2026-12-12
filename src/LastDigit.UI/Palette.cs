@@ -24,4 +24,7 @@ public static class Palette
     public static readonly Color Live = Color.FromArgb("#3CCB5A");
     public static readonly Color Waiting = Color.FromArgb("#F2B43C");
     public static readonly Color Down = Color.FromArgb("#E5484D");
+
+    /// <summary>Log window text.</summary>
+    public static readonly string MonoFont = OperatingSystem.IsWindows() ? "Consolas" : "monospace";
 }

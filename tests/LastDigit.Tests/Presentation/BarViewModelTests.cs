@@ -14,9 +14,10 @@ public sealed class BarViewModelTests : IDisposable
     private readonly FakeTimeProvider _time = new(new DateTimeOffset(2026, 12, 12, 12, 0, 0, TimeSpan.Zero));
     private readonly FakeTickFeed _feed = new() { Symbols = () => [R10, R50, R100] };
     private readonly MemorySettings _settings = new();
+    private readonly FakeLogWindow _logWindow = new();
     private BarViewModel? _vm;
 
-    private BarViewModel Vm => _vm ??= new BarViewModel(_feed, new ImmediateDispatcher(), _settings, _time, NullLogger<BarViewModel>.Instance);
+    private BarViewModel Vm => _vm ??= new BarViewModel(_feed, new ImmediateDispatcher(), _settings, _time, NullLogger<BarViewModel>.Instance, _logWindow);
 
     public void Dispose() => _vm?.Dispose();
 
@@ -203,5 +204,13 @@ public sealed class BarViewModelTests : IDisposable
     public void No_data_means_no_tint()
     {
         Assert.Equal(0.0, DigitCellViewModel.DeviationOf(null));
+    }
+
+    [Fact]
+    public void Clicking_the_bulb_opens_the_log_window()
+    {
+        Vm.ShowLogCommand.Execute(null);
+
+        Assert.Equal(1, _logWindow.Shown);
     }
 }

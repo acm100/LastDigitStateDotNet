@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!--
+  Log window: the last 500 entries of this run, newest at the bottom and kept in view as they arrive,
+  with "Copy" (all held entries) and "Open log folder" (the rolling log files).
+-->
+<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             xmlns:vm="clr-namespace:LastDigit.Presentation;assembly=LastDigit.Presentation"
+             xmlns:log="clr-namespace:LastDigit.Presentation.Logging;assembly=LastDigit.Presentation"
+             xmlns:conv="clr-namespace:LastDigit.UI.Converters"
+             xmlns:ui="clr-namespace:LastDigit.UI"
+             x:Class="LastDigit.UI.Views.LogPage"
+             x:DataType="vm:LogViewModel"
+             Title="Log"
+             BackgroundColor="{x:Static ui:Palette.Background}">
+
+    <ContentPage.Resources>
+        <conv:LogLevelToColorConverter x:Key="LevelToColor" />
+        <Style TargetType="Button">
+            <Setter Property="FontSize" Value="13" />
+            <Setter Property="Padding" Value="14,4" />
+            <Setter Property="MinimumHeightRequest" Value="30" />
+            <Setter Property="CornerRadius" Value="4" />
+            <Setter Property="TextColor" Value="{x:Static ui:Palette.Foreground}" />
+            <Setter Property="BackgroundColor" Value="{x:Static ui:Palette.CellBackground}" />
+            <Setter Property="BorderColor" Value="{x:Static ui:Palette.Baseline}" />
+            <Setter Property="BorderWidth" Value="1" />
+        </Style>
+    </ContentPage.Resources>
+
+    <Grid RowDefinitions="Auto,*" RowSpacing="8" Padding="10">
+
+        <Grid ColumnDefinitions="Auto,Auto,*" ColumnSpacing="8">
+            <Button Grid.Column="0" Text="Copy" Command="{Binding CopyCommand}" />
+            <Button Grid.Column="1" Text="Open log folder" Command="{Binding OpenLogFolderCommand}" />
+            <VerticalStackLayout Grid.Column="2" VerticalOptions="Center" Margin="8,0,0,0">
+                <Label Text="{Binding Notice}" FontSize="12" TextColor="{x:Static ui:Palette.Foreground}" />
+                <Label Text="{Binding LogFolder}" FontSize="11" TextColor="{x:Static ui:Palette.Muted}" LineBreakMode="MiddleTruncation" />
+            </VerticalStackLayout>
+        </Grid>
+
+        <Border Grid.Row="1" StrokeThickness="1" Stroke="{x:Static ui:Palette.Baseline}" BackgroundColor="{x:Static ui:Palette.CellBackground}" Padding="6,4">
+            <CollectionView ItemsSource="{Binding Entries}"
+                            ItemsUpdatingScrollMode="KeepLastItemInView"
+                            SelectionMode="None">
+                <CollectionView.ItemTemplate>
+                    <DataTemplate x:DataType="log:LogEntry">
+                        <Grid ColumnDefinitions="96,36,150,*" ColumnSpacing="6" Padding="0,1">
+                            <Label Grid.Column="0" Text="{Binding TimeText}" FontFamily="{x:Static ui:Palette.MonoFont}" FontSize="12" TextColor="{x:Static ui:Palette.Muted}" />
+                            <Label Grid.Column="1" Text="{Binding LevelText}" FontFamily="{x:Static ui:Palette.MonoFont}" FontSize="12" TextColor="{Binding Level, Converter={StaticResource LevelToColor}}" />
+                            <Label Grid.Column="2" Text="{Binding Source}" FontFamily="{x:Static ui:Palette.MonoFont}" FontSize="12" TextColor="{x:Static ui:Palette.Muted}" LineBreakMode="TailTruncation" />
+                            <Label Grid.Column="3" Text="{Binding Text}" FontFamily="{x:Static ui:Palette.MonoFont}" FontSize="12" TextColor="{Binding Level, Converter={StaticResource LevelToColor}}" LineBreakMode="WordWrap" />
+                        </Grid>
+                    </DataTemplate>
+                </CollectionView.ItemTemplate>
+                <CollectionView.EmptyView>
+                    <Label Text="No log entries yet" FontSize="12" TextColor="{x:Static ui:Palette.Muted}" Margin="4" />
+                </CollectionView.EmptyView>
+            </CollectionView>
+        </Border>
+    </Grid>
+</ContentPage>

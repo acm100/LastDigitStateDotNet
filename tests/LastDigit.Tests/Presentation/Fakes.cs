@@ -67,3 +67,42 @@ internal sealed class MemorySettings : ISettingsStore
 
     public void SetString(string key, string value) => Values[key] = value;
 }
+
+internal sealed class FakeLogWindow : ILogWindowService
+{
+    public int Shown { get; private set; }
+
+    public void Show() => Shown++;
+}
+
+internal sealed class FakeClipboard : IClipboardService
+{
+    public string? Text { get; private set; }
+
+    public Task SetTextAsync(string text)
+    {
+        Text = text;
+        return Task.CompletedTask;
+    }
+}
+
+internal sealed class FakeFolderOpener : IFolderOpener
+{
+    public List<string> Opened { get; } = [];
+
+    public void Open(string path) => Opened.Add(path);
+}
+
+/// <summary>Holds posted work until the test runs it, to model the UI thread being busy.</summary>
+internal sealed class QueueDispatcher : IUiDispatcher
+{
+    private readonly Queue<Action> _queue = new();
+
+    public void Post(Action action) => _queue.Enqueue(action);
+
+    public void RunAll()
+    {
+        while (_queue.TryDequeue(out var action))
+            action();
+    }
+}

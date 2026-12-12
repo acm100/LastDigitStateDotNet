@@ -62,7 +62,7 @@ public sealed partial class WindowsAppBarDock : IScreenDock
         native.Activated += (_, _) =>
         {
             native.ExtendsContentIntoTitleBar = false;
-            if (native.Content is FrameworkElement root)
+            if (!_titleRowHidden && native.Content is FrameworkElement root)
             {
                 if (!HideMauiTitleRow(root))
                     root.LayoutUpdated += HideWhenReady;
@@ -71,7 +71,8 @@ public sealed partial class WindowsAppBarDock : IScreenDock
                 {
                     if (HideMauiTitleRow(root))
                         root.LayoutUpdated -= HideWhenReady;
-                }            }
+                }
+            }
         };
 
         _presenter = OverlappedPresenter.Create();
@@ -179,12 +180,17 @@ public sealed partial class WindowsAppBarDock : IScreenDock
     /// MAUI puts on the page content to leave room for it. Both stay that way if MAUI re-applies them.
     /// Returns false while the template is not built yet.
     /// </summary>
+    private bool _titleRowHidden;
+
     private bool HideMauiTitleRow(FrameworkElement root)
     {
         if (FindByName(root, MauiTitleRowName) is not FrameworkElement titleRow ||
             FindByName(root, MauiContentGridName) is not FrameworkElement contentGrid)
             return false;
 
+        if (_titleRowHidden)
+            return true;
+        _titleRowHidden = true;   // the callbacks below keep it that way; register them once
         Collapse(titleRow);
         titleRow.RegisterPropertyChangedCallback(UIElement.VisibilityProperty, (element, _) => Collapse((FrameworkElement)element));
         ClearTopMargin(contentGrid);

@@ -24,6 +24,8 @@
     <Grid RowDefinitions="4*,6*" RowSpacing="2" Padding="6,2,6,3">
         <FlyoutBase.ContextFlyout>
             <MenuFlyout>
+                <MenuFlyoutItem Text="Show log" Clicked="OnShowLogClicked" />
+                <MenuFlyoutSeparator />
                 <MenuFlyoutItem Text="Exit" Clicked="OnExitClicked" />
             </MenuFlyout>
         </FlyoutBase.ContextFlyout>
@@ -78,14 +80,20 @@
                 </BindableLayout.ItemTemplate>
             </FlexLayout>
 
-            <!-- Feed Status bulb -->
-            <Ellipse Grid.Column="2"
-                     WidthRequest="16"
-                     HeightRequest="16"
-                     Margin="4,0,6,0"
-                     VerticalOptions="Center"
-                     Fill="{Binding Status, Converter={StaticResource StatusToColor}}"
-                     ToolTipProperties.Text="{Binding StatusDescription}" />
+            <!-- Feed Status bulb; click for the log window. The transparent grid enlarges the click target. -->
+            <Grid Grid.Column="2"
+                  WidthRequest="28"
+                  BackgroundColor="Transparent"
+                  ToolTipProperties.Text="{Binding StatusDescription, StringFormat='{0} · click for log'}">
+                <Grid.GestureRecognizers>
+                    <TapGestureRecognizer Command="{Binding ShowLogCommand}" />
+                </Grid.GestureRecognizers>
+                <Ellipse WidthRequest="16"
+                         HeightRequest="16"
+                         HorizontalOptions="Center"
+                         VerticalOptions="Center"
+                         Fill="{Binding Status, Converter={StaticResource StatusToColor}}" />
+            </Grid>
         </Grid>
     </Grid>
 </ContentPage>
