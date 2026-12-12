@@ -1,0 +1,17 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/LastDigit.Core/LastDigit.Core.csproj" />
+    <Project Path="src/LastDigit.Deriv/LastDigit.Deriv.csproj" />
+    <Project Path="src/LastDigit.Presentation/LastDigit.Presentation.csproj" />
+    <Project Path="src/LastDigit.UI/LastDigit.UI.csproj" />
+    <Project Path="src/LastDigit.Windows/LastDigit.Windows.csproj" />
+    <Project Path="src/LastDigit.Linux/LastDigit.Linux.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/LastDigit.Tests/LastDigit.Tests.csproj" />
+  </Folder>
+  <Folder Name="/docs/">
+    <File Path="GLOSSARY.md" />
+    <File Path="docs/adr/0001-maui-with-experimental-gtk4-for-linux.md" />
+  </Folder>
+</Solution>

@@ -1,0 +1,13 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Deriv WebSocket API: implements the tick feed defined by Core. -->
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\LastDigit.Core\LastDigit.Core.csproj" />
+  </ItemGroup>
+
+
+</Project>

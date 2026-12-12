@@ -1,0 +1,11 @@
+<Project>
+  <PropertyGroup>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
+    <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+    <!-- One MAUI version for both heads: the Linux GTK4 backend needs >= 11.0.10. -->
+    <MauiVersion>11.0.20</MauiVersion>
+  </PropertyGroup>
+</Project>

@@ -1,0 +1,47 @@
+# Last Digit Observation
+
+A read-only desktop bar that watches a Deriv synthetic market and shows how often each last digit has appeared recently, to support observation of Matches/Differs contracts.
+
+## Market data
+
+**Symbol**:
+The Deriv market being observed, such as R_100 (Volatility 100 Index). Exactly one **Symbol** is observed at a time.
+_Avoid_: Market, instrument, asset
+
+**Pip Size**:
+The fixed number of decimal places a **Symbol**'s quotes are written with.
+_Avoid_: Precision, decimals
+
+**Tick**:
+One price quote for the observed **Symbol** at a point in time. A **Tick** is identified by its **Quote Time**: two quotes with the same **Quote Time** are the same **Tick**.
+
+**Quote Time**:
+The time Deriv stamps on a **Tick**, which is when the price happened rather than when it was received. **Ticks** are always ordered by **Quote Time**.
+_Avoid_: Timestamp, epoch, received time
+_Avoid_: Price, quote, candle
+
+**Last Digit**:
+The final digit of a **Tick**'s quote when it is written with exactly **Pip Size** decimal places, so trailing zeros count (with a Pip Size of 2, 1234.55 → 5 and 1234.5 → 1234.50 → 0).
+_Avoid_: Final digit, end digit
+
+## Observation
+
+**Tick Window**:
+The most recent 1000 **Ticks** of the observed **Symbol**. It is filled from history when observation starts, and each new **Tick** pushes out the oldest one.
+_Avoid_: Buffer, history, sample
+
+**Digit Frequency**:
+The share of **Ticks** in the **Tick Window** whose **Last Digit** is a given digit, shown as a percentage.
+_Avoid_: Probability, odds, rate
+
+**Selected Digit**:
+The one digit (0–9) whose occurrences the **Timeline** currently shows.
+_Avoid_: Active digit, chosen digit
+
+**Timeline**:
+A line across the **Tick Window**, from oldest to newest, with a mark wherever a **Tick**'s **Last Digit** is the **Selected Digit**.
+_Avoid_: Chart, history bar, strip
+
+**Feed Status**:
+Whether **Ticks** are currently arriving from Deriv: live, waiting (connecting, loading, or quiet for too long), or down.
+_Avoid_: Connection state, health

@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Linux head: experimental MAUI GTK4 backend (dotnet/maui-labs). Portable net11.0, no UseMaui / workload.
+    Needs GTK >= 4.12 on the target machine. See docs/adr/0001.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>LastDigit.Linux</RootNamespace>
+    <AssemblyName>lastdigit</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Maui.Controls" />
+    <PackageReference Include="Microsoft.Maui.Platforms.Linux.Gtk4" />
+    <PackageReference Include="Microsoft.Maui.Platforms.Linux.Gtk4.Essentials" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\LastDigit.UI\LastDigit.UI.csproj" />
+    <ProjectReference Include="..\LastDigit.Deriv\LastDigit.Deriv.csproj" />
+  </ItemGroup>
+
+</Project>

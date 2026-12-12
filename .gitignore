@@ -1,0 +1,6 @@
+.agents/
+bin/
+obj/
+artifacts/
+.vs/
+*.user
