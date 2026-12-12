@@ -1,3 +1,5 @@
+using LastDigit.Deriv;
+using LastDigit.UI;
 using Microsoft.Extensions.Logging;
 
 namespace LastDigit.Windows;
@@ -8,10 +10,15 @@ public static class MauiProgram
     public static MauiApp CreateMauiApp()
     {
         var builder = MauiApp.CreateBuilder();
-        builder.UseMauiApp<LastDigit.UI.App>();
+        builder.UseMauiApp<App>();
+
+        builder.Services
+            .AddDerivTickFeed()
+            .AddLastDigitUi();
 
 #if DEBUG
         builder.Logging.AddDebug();
+        builder.Logging.SetMinimumLevel(LogLevel.Debug);
 #endif
 
         return builder.Build();

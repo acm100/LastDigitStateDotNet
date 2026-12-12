@@ -1,3 +1,6 @@
+using LastDigit.Deriv;
+using LastDigit.UI;
+
 namespace LastDigit.Linux;
 
 /// <summary>Composition root for the Linux head.</summary>
@@ -5,8 +8,13 @@ public static class MauiProgram
 {
     public static MauiApp CreateMauiApp()
     {
-        var builder = MauiApp.CreateBuilder().UseMauiAppLinuxGtk4<LastDigit.UI.App>();
+        var builder = MauiApp.CreateBuilder().UseMauiAppLinuxGtk4<App>();
         builder.AddLinuxGtk4Essentials();
+
+        builder.Services
+            .AddDerivTickFeed()
+            .AddLastDigitUi();
+
         return builder.Build();
     }
 }

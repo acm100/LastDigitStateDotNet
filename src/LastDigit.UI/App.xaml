@@ -3,9 +3,6 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
              x:Class="LastDigit.UI.App">
     <Application.Resources>
-        <ResourceDictionary>
-            <Color x:Key="BarBackground">#1E1E24</Color>
-            <Color x:Key="BarForeground">#E6E6EA</Color>
-        </ResourceDictionary>
+        <ResourceDictionary />
     </Application.Resources>
 </Application>

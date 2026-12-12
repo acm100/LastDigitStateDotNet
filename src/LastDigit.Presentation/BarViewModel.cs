@@ -1,0 +1,272 @@
+using System.Collections.ObjectModel;
+using System.Globalization;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using LastDigit.Core;
+using Microsoft.Extensions.Logging;
+
+namespace LastDigit.Presentation;
+
+/// <summary>
+/// The whole bar: ten digit cells, the symbol choice, the Timeline and the status bulb.
+/// Mediates between the <see cref="ITickFeed"/> (any thread) and the UI (via <see cref="IUiDispatcher"/>);
+/// the <see cref="TickWindow"/> is only ever touched on the UI thread.
+/// </summary>
+public sealed partial class BarViewModel : ObservableObject, IDisposable
+{
+    private static readonly TimeSpan StatusRefresh = TimeSpan.FromSeconds(1);
+
+    private readonly ITickFeed _feed;
+    private readonly IUiDispatcher _ui;
+    private readonly ISettingsStore _settings;
+    private readonly TimeProvider _time;
+    private readonly ILogger<BarViewModel> _logger;
+
+    // UI-thread state.
+    private TickWindow? _window;
+    private ConnectionState _connection;
+    private DateTimeOffset? _lastReceivedAt;
+    private bool _symbolsLoaded;
+    private int _loadingSymbols;     // 1 while a symbol-list request runs (set from any thread)
+    private bool _applyingSymbol;   // set while the code (not the user) changes SelectedSymbol
+    private ITimer? _statusTimer;
+
+    public BarViewModel(
+        ITickFeed feed,
+        IUiDispatcher ui,
+        ISettingsStore settings,
+        TimeProvider time,
+        ILogger<BarViewModel> logger)
+    {
+        _feed = feed;
+        _ui = ui;
+        _settings = settings;
+        _time = time;
+        _logger = logger;
+        _connection = feed.State;
+
+        Digits = [.. Enumerable.Range(0, 10).Select(d => new DigitCellViewModel(d))];
+        SelectedDigit = RestoreDigit();
+        Digits[SelectedDigit].IsSelected = true;
+        Timeline.Select(SelectedDigit);
+
+        _applyingSymbol = true;
+        SelectedSymbol = RestoreSymbol();
+        Symbols.Add(SelectedSymbol);
+        _applyingSymbol = false;
+
+        UpdateStatus();
+    }
+
+    /// <summary>Cells for digits 0–9, in order.</summary>
+    public IReadOnlyList<DigitCellViewModel> Digits { get; }
+
+    /// <summary>Observable symbols (Volatility indices). Holds only the saved symbol until Deriv sends the list.</summary>
+    public ObservableCollection<Symbol> Symbols { get; } = [];
+
+    public TimelineViewModel Timeline { get; } = new();
+
+    [ObservableProperty]
+    public partial Symbol SelectedSymbol { get; set; }
+
+    [ObservableProperty]
+    public partial int SelectedDigit { get; private set; }
+
+    [ObservableProperty]
+    public partial FeedStatus Status { get; private set; } = FeedStatus.Waiting;
+
+    /// <summary>Plain-language explanation of <see cref="Status"/>, for the bulb's tooltip.</summary>
+    [ObservableProperty]
+    public partial string StatusDescription { get; private set; } = "";
+
+    /// <summary>Subscribes to the feed, starts it with the saved symbol, and loads the symbol list.</summary>
+    public async Task StartAsync(CancellationToken cancellationToken)
+    {
+        _feed.ConnectionStateChanged += OnConnectionStateChanged;
+        _feed.HistoryLoaded += OnHistoryLoaded;
+        _feed.TickReceived += OnTickReceived;
+        _statusTimer = _time.CreateTimer(_ => _ui.Post(UpdateStatus), null, StatusRefresh, StatusRefresh);
+
+        await _feed.StartAsync(SelectedSymbol, cancellationToken).ConfigureAwait(false);
+        await LoadSymbolsAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    [RelayCommand]
+    private void SelectDigit(int digit)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(digit);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(digit, 9);
+        if (digit == SelectedDigit)
+            return;
+
+        Digits[SelectedDigit].IsSelected = false;
+        SelectedDigit = digit;
+        Digits[digit].IsSelected = true;
+        Timeline.Select(digit);
+        _settings.SetString(SettingKeys.SelectedDigit, digit.ToString(CultureInfo.InvariantCulture));
+    }
+
+    partial void OnSelectedSymbolChanged(Symbol value)
+    {
+        if (_applyingSymbol || value is null)
+            return;
+
+        // The user picked another symbol: forget the old data at once, remember the choice, and switch the feed.
+        _settings.SetString(SettingKeys.SymbolCode, value.Code);
+        ShowWindow(null);
+        _lastReceivedAt = null;
+        UpdateStatus();
+        _ = SwitchFeedAsync(value);
+    }
+
+    // ---- feed events (any thread) → UI thread ------------------------------------------------
+
+    private void OnConnectionStateChanged(object? sender, ConnectionState state) => _ui.Post(() =>
+    {
+        _connection = state;
+        UpdateStatus();
+    });
+
+    private void OnHistoryLoaded(object? sender, HistoryLoaded history) => _ui.Post(() =>
+    {
+        if (history.Symbol.Code != SelectedSymbol.Code)
+            return; // a late answer for a symbol the user already switched away from
+
+        var window = new TickWindow(history.Symbol);
+        window.Reset(history.Ticks);
+        ShowWindow(window);
+        _lastReceivedAt = history.ReceivedAt;
+        UpdateStatus();
+
+        if (!_symbolsLoaded)
+            _ = LoadSymbolsAsync(CancellationToken.None); // the first attempt failed; the connection works now
+    });
+
+    private void OnTickReceived(object? sender, TickReceived received) => _ui.Post(() =>
+    {
+        if (_window is null)
+            return;
+        _lastReceivedAt = received.ReceivedAt;
+        if (_window.Add(received.Tick) is TickAddResult.Appended or TickAddResult.Inserted)
+            UpdateDigits();
+        UpdateStatus();
+    });
+
+    // ---- helpers ----------------------------------------------------------------------------
+
+    private void ShowWindow(TickWindow? window)
+    {
+        _window = window;
+        Timeline.Show(window);
+        UpdateDigits();
+    }
+
+    private void UpdateDigits()
+    {
+        var statistics = _window?.GetStatistics() ?? DigitStatistics.FromCounts(new int[10]);
+        foreach (var cell in Digits)
+            cell.Update(statistics[cell.Digit]);
+    }
+
+    private void UpdateStatus()
+    {
+        var now = _time.GetUtcNow();
+        Status = FeedStatusRule.Evaluate(_connection, _lastReceivedAt, now);
+        StatusDescription = (Status, _connection) switch
+        {
+            (FeedStatus.Live, _) => $"Live · {SelectedSymbol.Code}",
+            (FeedStatus.Down, _) => "Disconnected · reconnecting",
+            (_, ConnectionState.Connecting) => "Connecting to Deriv",
+            (_, ConnectionState.LoadingHistory) => $"Loading {SelectedSymbol.Code} history",
+            (_, ConnectionState.Streaming) when _lastReceivedAt is { } at =>
+                $"No tick for {(now - at).TotalSeconds:0} s",
+            _ => "Waiting for data",
+        };
+    }
+
+    private async Task LoadSymbolsAsync(CancellationToken cancellationToken)
+    {
+        if (Interlocked.Exchange(ref _loadingSymbols, 1) == 1)
+            return;
+        try
+        {
+            var symbols = await _feed.GetSymbolsAsync(cancellationToken).ConfigureAwait(false);
+            _ui.Post(() => ApplySymbols(symbols));
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Log.SymbolsFailed(_logger, ex);
+        }
+        finally
+        {
+            Volatile.Write(ref _loadingSymbols, 0);
+        }
+    }
+
+    private void ApplySymbols(IReadOnlyList<Symbol> symbols)
+    {
+        if (symbols.Count == 0)
+            return;
+
+        _applyingSymbol = true;
+        try
+        {
+            var current = SelectedSymbol;
+            Symbols.Clear();
+            foreach (var symbol in symbols)
+                Symbols.Add(symbol);
+            if (!symbols.Contains(current))
+                Symbols.Insert(0, current); // keep the observed symbol choosable even if Deriv stopped listing it
+            // Re-select the list's own instance: it has Deriv's display name and pip size, and the picker
+            // matches by reference on some platforms. Symbols compare equal by code, so the setter would
+            // ignore a same-code assignment; clearing first forces the swap.
+            SelectedSymbol = null!;
+            SelectedSymbol = Symbols.First(s => s.Equals(current));
+            _symbolsLoaded = true;
+        }
+        finally
+        {
+            _applyingSymbol = false;
+        }
+    }
+
+    private async Task SwitchFeedAsync(Symbol symbol)
+    {
+        try
+        {
+            await _feed.SwitchSymbolAsync(symbol, CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            Log.SwitchFailed(_logger, symbol.Code, ex);
+        }
+    }
+
+    private int RestoreDigit() =>
+        int.TryParse(_settings.GetString(SettingKeys.SelectedDigit), NumberStyles.None, CultureInfo.InvariantCulture, out var d) && d is >= 0 and <= 9
+            ? d
+            : 0;
+
+    /// <summary>The saved symbol; its pip size is a guess until Deriv confirms it with the history.</summary>
+    private Symbol RestoreSymbol() =>
+        _settings.GetString(SettingKeys.SymbolCode) is { Length: > 0 } code && code != Symbol.Default.Code
+            ? new Symbol(code, code, Symbol.Default.PipSize)
+            : Symbol.Default;
+
+    public void Dispose()
+    {
+        _statusTimer?.Dispose();
+        _feed.ConnectionStateChanged -= OnConnectionStateChanged;
+        _feed.HistoryLoaded -= OnHistoryLoaded;
+        _feed.TickReceived -= OnTickReceived;
+    }
+
+    private static partial class Log
+    {
+        [LoggerMessage(Level = LogLevel.Warning, Message = "Could not load the symbol list; will retry once the feed is live")]
+        public static partial void SymbolsFailed(ILogger logger, Exception exception);
+
+        [LoggerMessage(Level = LogLevel.Error, Message = "Switching to {Symbol} failed")]
+        public static partial void SwitchFailed(ILogger logger, string symbol, Exception exception);
+    }
+}
