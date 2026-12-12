@@ -47,6 +47,20 @@ public sealed class FeedStatusToColorConverter : IValueConverter
         throw new NotSupportedException();
 }
 
+/// <summary>Symbol → its name without the trailing " Index", to fit the narrow symbol box.</summary>
+public sealed class SymbolShortNameConverter : IValueConverter
+{
+    private const string Suffix = " Index";
+
+    public object? Convert(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+        value is LastDigit.Core.Symbol symbol && symbol.DisplayName.EndsWith(Suffix, StringComparison.Ordinal)
+            ? symbol.DisplayName[..^Suffix.Length]
+            : (value as LastDigit.Core.Symbol)?.DisplayName;
+
+    public object? ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+        throw new NotSupportedException();
+}
+
 /// <summary>Log level → text colour in the log window.</summary>
 public sealed class LogLevelToColorConverter : IValueConverter
 {

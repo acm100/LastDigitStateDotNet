@@ -18,6 +18,7 @@
     <ContentPage.Resources>
         <conv:DigitCellBackgroundConverter x:Key="CellBackground" />
         <conv:SelectionToStrokeConverter x:Key="SelectionToStroke" />
+        <conv:SymbolShortNameConverter x:Key="SymbolShortName" />
         <conv:FeedStatusToColorConverter x:Key="StatusToColor" />
     </ContentPage.Resources>
 
@@ -33,21 +34,32 @@
         <!-- Timeline of the Selected Digit over the Tick Window -->
         <controls:TimelineView Grid.Row="0" Timeline="{Binding Timeline}" />
 
-        <Grid Grid.Row="1" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+        <Grid Grid.Row="1" ColumnDefinitions="Auto,Auto,*,Auto" ColumnSpacing="8">
 
             <!-- Observed Symbol -->
             <Picker Grid.Column="0"
-                    WidthRequest="200"
+                    WidthRequest="150"
                     FontSize="12"
                     VerticalOptions="Center"
                     TextColor="{x:Static ui:Palette.Foreground}"
                     BackgroundColor="{x:Static ui:Palette.CellBackground}"
                     ItemsSource="{Binding Symbols}"
                     SelectedItem="{Binding SelectedSymbol}"
-                    ItemDisplayBinding="{Binding DisplayName, x:DataType=core:Symbol}" />
+                    ItemDisplayBinding="{Binding ., Converter={StaticResource SymbolShortName}, x:DataType=core:Symbol}" />
+
+            <!-- Timeline Length: the Timeline and the Digit Frequencies cover this many newest ticks -->
+            <Picker Grid.Column="1"
+                    WidthRequest="110"
+                    FontSize="12"
+                    VerticalOptions="Center"
+                    TextColor="{x:Static ui:Palette.Foreground}"
+                    BackgroundColor="{x:Static ui:Palette.CellBackground}"
+                    ItemsSource="{Binding TimelineLengths}"
+                    SelectedItem="{Binding SelectedTimelineLength}"
+                    ItemDisplayBinding="{Binding ., StringFormat='{0} ticks', x:DataType=x:Int32}" />
 
             <!-- Digit Frequencies 0–9; tap to select -->
-            <FlexLayout Grid.Column="1"
+            <FlexLayout Grid.Column="2"
                         Direction="Row"
                         AlignItems="Stretch"
                         BindableLayout.ItemsSource="{Binding Digits}">
@@ -87,7 +99,7 @@
             </FlexLayout>
 
             <!-- Feed Status bulb; click for the log window. The transparent grid enlarges the click target. -->
-            <Grid Grid.Column="2"
+            <Grid Grid.Column="3"
                   WidthRequest="28"
                   BackgroundColor="Transparent"
                   ToolTipProperties.Text="{Binding StatusDescription, StringFormat='{0} · click for log'}">

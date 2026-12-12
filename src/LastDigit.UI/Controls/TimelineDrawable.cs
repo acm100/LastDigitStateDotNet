@@ -4,10 +4,14 @@ namespace LastDigit.UI.Controls;
 
 /// <summary>
 /// Draws the Timeline: a thin baseline across all slots and, for every tick whose last digit is the
-/// Selected Digit, a mark filling that tick's whole slot (consecutive matches merge into a bar).
+/// Selected Digit, a mark filling that tick's slot. Narrow slots merge consecutive matches into one bar;
+/// from <see cref="SeparateMarksFrom"/> physical pixels a 1-pixel gap keeps each match countable.
 /// </summary>
 internal sealed class TimelineDrawable : IDrawable
 {
+    /// <summary>Slot width, in physical pixels, from which marks get a gap between them.</summary>
+    public const float SeparateMarksFrom = 6f;
+
     public TimelineViewModel? Timeline { get; set; }
 
     /// <summary>Width of one tick's slot, in device-independent units.</summary>
@@ -26,7 +30,8 @@ internal sealed class TimelineDrawable : IDrawable
         if (timeline is null)
             return;
 
-        var width = timeline.Capacity * SlotWidth;
+        var length = timeline.Length;
+        var width = length * SlotWidth;
         var middle = dirtyRect.Height / 2f;
 
         canvas.StrokeColor = Palette.Baseline;
@@ -37,11 +42,24 @@ internal sealed class TimelineDrawable : IDrawable
         var top = middle - markHeight / 2f;
         canvas.FillColor = Palette.Accent;
 
+        if (SlotWidth * Density >= SeparateMarksFrom)
+        {
+            var gap = 1f / Density;
+            for (var slot = 0; slot < length; slot++)
+            {
+                if (!timeline.IsMark(slot))
+                    continue;
+                var left = Snap(slot * SlotWidth);
+                canvas.FillRectangle(left, top, Snap((slot + 1) * SlotWidth) - left - gap, markHeight);
+            }
+            return;
+        }
+
         // Fill runs of consecutive marks as one rectangle.
         var runStart = -1;
-        for (var slot = 0; slot <= timeline.Capacity; slot++)
+        for (var slot = 0; slot <= length; slot++)
         {
-            var isMark = slot < timeline.Capacity && timeline.IsMark(slot);
+            var isMark = slot < length && timeline.IsMark(slot);
             if (isMark && runStart < 0)
             {
                 runStart = slot;

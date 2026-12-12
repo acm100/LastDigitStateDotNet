@@ -160,4 +160,18 @@ public class TickWindowTests
             ],
             changes);
     }
+
+    [Fact]
+    public void Statistics_can_count_only_the_newest_ticks()
+    {
+        var w = new TickWindow(R100);
+        w.Add(At(1, 7)); w.Add(At(2, 7)); w.Add(At(3, 1)); w.Add(At(4, 2));
+
+        var newest2 = w.GetStatistics(2);
+
+        Assert.Equal(2, newest2.Total);
+        Assert.Equal(0, newest2[7].Count);
+        Assert.Equal(50.0, newest2[1].Percentage);
+        Assert.Equal(4, w.GetStatistics(10).Total);   // more than held: all of them
+    }
 }

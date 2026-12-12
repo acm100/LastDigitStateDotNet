@@ -18,7 +18,6 @@ public interface ISettingsStore
 public static class SettingKeys
 {
     public const string SymbolCode = "observed_symbol";
-    public const string SelectedDigit = "selected_digit";
 }
 
 /// <summary>Puts text on the system clipboard.</summary>

@@ -65,6 +65,18 @@ public sealed class TickWindow
 
     public DigitStatistics GetStatistics() => DigitStatistics.FromCounts(_digitCounts);
 
+    /// <summary>Digit Frequencies over the newest <paramref name="newest"/> held ticks (or all, if fewer are held).</summary>
+    public DigitStatistics GetStatistics(int newest)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(newest);
+        if (newest >= _ticks.Count)
+            return GetStatistics();
+        var counts = new int[10];
+        for (var i = _ticks.Count - newest; i < _ticks.Count; i++)
+            counts[_ticks[i].LastDigit]++;
+        return DigitStatistics.FromCounts(counts);
+    }
+
     /// <summary>
     /// Replaces the contents (history load, reconnect). Other symbols' ticks and duplicate quote times are dropped;
     /// the rest is sorted and only the newest <see cref="Capacity"/> are kept.

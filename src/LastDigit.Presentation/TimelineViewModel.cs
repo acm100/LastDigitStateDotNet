@@ -4,7 +4,7 @@ namespace LastDigit.Presentation;
 
 public enum TimelineChangeKind
 {
-    /// <summary>Everything may have changed (history loaded, symbol switched, digit selected): redraw all.</summary>
+    /// <summary>Everything may have changed (history loaded, symbol switched, digit or length selected): redraw all.</summary>
     Redraw,
     /// <summary>One newest tick was appended; older ticks moved one slot left.</summary>
     Appended,
@@ -13,17 +13,18 @@ public enum TimelineChangeKind
 }
 
 /// <summary>
-/// What the Timeline draws: the Tick Window's ticks, oldest to newest, in <see cref="Capacity"/> fixed slots
-/// (right-aligned while fewer are held), marking those whose last digit is the <see cref="SelectedDigit"/>.
+/// What the Timeline draws: the newest <see cref="Length"/> ticks of the Tick Window, oldest to newest, in
+/// <see cref="Length"/> fixed slots (right-aligned while fewer are held), marking those whose last digit is the
+/// <see cref="SelectedDigit"/>.
 /// </summary>
 public sealed class TimelineViewModel
 {
     private TickWindow? _window;
 
-    /// <summary>Number of slots on the line, filled or not.</summary>
-    public int Capacity => _window?.Capacity ?? TickWindow.DefaultCapacity;
+    /// <summary>The Timeline Length: number of slots on the line, filled or not.</summary>
+    public int Length { get; private set; } = TickWindow.DefaultCapacity;
 
-    /// <summary>Held ticks, oldest first. Read on the UI thread only.</summary>
+    /// <summary>Held ticks, oldest first (all of them, not only the shown ones). Read on the UI thread only.</summary>
     public IReadOnlyList<Tick> Ticks => _window?.Ticks ?? [];
 
     public int SelectedDigit { get; private set; }
@@ -35,8 +36,9 @@ public sealed class TimelineViewModel
     public bool IsMark(int slot)
     {
         var ticks = Ticks;
-        var index = slot - (Capacity - ticks.Count);
-        return index >= 0 && index < ticks.Count && ticks[index].LastDigit == SelectedDigit;
+        // Slot Length-1 is the newest held tick; slots before the oldest held one stay empty.
+        var index = ticks.Count - Length + slot;
+        return slot >= 0 && slot < Length && index >= 0 && index < ticks.Count && ticks[index].LastDigit == SelectedDigit;
     }
 
     internal void Show(TickWindow? window)
@@ -52,6 +54,13 @@ public sealed class TimelineViewModel
     internal void Select(int digit)
     {
         SelectedDigit = digit;
+        Changed?.Invoke(this, TimelineChangeKind.Redraw);
+    }
+
+    internal void SetLength(int length)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(length, 1);
+        Length = length;
         Changed?.Invoke(this, TimelineChangeKind.Redraw);
     }
 

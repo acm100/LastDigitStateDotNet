@@ -3,7 +3,7 @@ using LastDigit.Presentation;
 namespace LastDigit.UI.Controls;
 
 /// <summary>
-/// The Timeline strip, always as wide as the bar. Each tick slot gets an equal share of the width, but
+/// The Timeline strip, always as wide as the bar. Each of the Timeline Length's slots gets an equal share of the width, but
 /// never less than 2 physical pixels: when the bar is too narrow for that, the line overflows and scrolls
 /// horizontally (mouse wheel, scrollbar). At the newest end the view follows new ticks; scrolled back,
 /// it keeps showing the same ticks while they move left.
@@ -58,7 +58,7 @@ public sealed partial class TimelineView : ContentView
         }
     }
 
-    private int Capacity => Timeline?.Capacity ?? 1000;
+    private int Capacity => Timeline?.Length ?? 1000;
 
     /// <summary>Fill the bar's width, but not below the minimum slot.</summary>
     private double SlotWidth => Math.Max(PhysicalPixelsPerTick / Density, Width / Capacity);
@@ -79,6 +79,12 @@ public sealed partial class TimelineView : ContentView
 
     private void OnTicksChanged(object? sender, TimelineChangeKind kind)
     {
+        if (kind == TimelineChangeKind.Redraw)
+        {
+            Relayout();   // the Timeline Length, and with it the slot width, may have changed
+            return;
+        }
+
         // Scrolled back: shift with the ticks so the same ones stay under the view.
         if (kind == TimelineChangeKind.Appended && !_pinnedToNewest && _scroll.ScrollX > 0)
             _ = _scroll.ScrollToAsync(Math.Max(0, _scroll.ScrollX - SlotWidth), 0, animated: false);

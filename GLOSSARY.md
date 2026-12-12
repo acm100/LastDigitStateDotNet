@@ -31,7 +31,7 @@ The most recent 1000 **Ticks** of the observed **Symbol**. It is filled from his
 _Avoid_: Buffer, history, sample
 
 **Digit Frequency**:
-The share of **Ticks** in the **Tick Window** whose **Last Digit** is a given digit, shown as a percentage.
+The share of the most recent **Ticks**, as many as the **Timeline Length**, whose **Last Digit** is a given digit, shown as a percentage.
 _Avoid_: Probability, odds, rate
 
 **Selected Digit**:
@@ -39,8 +39,12 @@ The one digit (0–9) whose occurrences the **Timeline** currently shows.
 _Avoid_: Active digit, chosen digit
 
 **Timeline**:
-A line across the **Tick Window**, from oldest to newest, with a mark wherever a **Tick**'s **Last Digit** is the **Selected Digit**.
+A line across the most recent **Ticks** of the **Tick Window**, as many as the **Timeline Length**, from oldest to newest, with a mark wherever a **Tick**'s **Last Digit** is the **Selected Digit**.
 _Avoid_: Chart, history bar, strip
+
+**Timeline Length**:
+How many of the most recent **Ticks** the **Timeline** shows and the **Digit Frequencies** are counted over: 50, 100, 250, 500, 750 or 1000.
+_Avoid_: Span, zoom, range, period
 
 **Feed Status**:
 Whether **Ticks** are currently arriving from Deriv: live, waiting (connecting, loading, or quiet for too long), or down.

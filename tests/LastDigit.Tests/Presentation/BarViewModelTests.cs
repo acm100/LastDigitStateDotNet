@@ -44,16 +44,13 @@ public sealed class BarViewModelTests : IDisposable
     }
 
     [Fact]
-    public async Task Starting_observes_the_saved_symbol_and_restores_the_saved_digit()
+    public async Task Starting_observes_the_saved_symbol()
     {
         _settings.SetString(SettingKeys.SymbolCode, "R_50");
-        _settings.SetString(SettingKeys.SelectedDigit, "7");
 
         await Vm.StartAsync(CancellationToken.None);
 
         Assert.Equal("R_50", _feed.Started?.Code);
-        Assert.Equal(7, Vm.SelectedDigit);
-        Assert.True(Vm.Digits[7].IsSelected);
         Assert.Same(Vm.Symbols.Single(s => s.Code == "R_50"), Vm.SelectedSymbol);
         Assert.Empty(_feed.SwitchedTo);   // loading the list must not count as a user switch
     }
@@ -116,7 +113,7 @@ public sealed class BarViewModelTests : IDisposable
     }
 
     [Fact]
-    public async Task Selecting_a_digit_moves_the_highlight_redraws_the_timeline_and_is_remembered()
+    public async Task Selecting_a_digit_moves_the_highlight_and_redraws_the_timeline_but_is_not_saved()
     {
         await StartStreaming(5, 4, 5);
         var changes = new List<TimelineChangeKind>();
@@ -127,7 +124,7 @@ public sealed class BarViewModelTests : IDisposable
         Assert.Equal(5, Vm.SelectedDigit);
         Assert.Equal(new[] { 5 }, Vm.Digits.Where(c => c.IsSelected).Select(c => c.Digit));
         Assert.Equal([TimelineChangeKind.Redraw], changes);
-        Assert.Equal("5", _settings.GetString(SettingKeys.SelectedDigit));
+        Assert.Empty(_settings.Values);   // only a symbol switch is saved
         // 1000 slots, 3 ticks right-aligned in the last three: marks where the digit is 5.
         Assert.Equal([true, false, true], new[] { 997, 998, 999 }.Select(Vm.Timeline.IsMark));
         Assert.False(Vm.Timeline.IsMark(0));
@@ -247,5 +244,100 @@ public sealed class BarViewModelTests : IDisposable
         await StartStreaming(0, 1, 2, 3, 4, 5, 6, 7, 8, 9);
 
         Assert.All(Vm.Digits, c => Assert.Equal(DigitRank.Middle, c.Rank));
+    }
+
+    /// <summary>Each digit <paramref name="times"/>[d] times, interleaved, as history digits.</summary>
+    private static int[] DigitsWith(params int[] times) =>
+        [.. Enumerable.Range(0, times.Max()).SelectMany(round => Enumerable.Range(0, 10).Where(d => round < times[d]))];
+
+    [Fact]
+    public async Task Starting_selects_the_digit_with_the_lowest_frequency()
+    {
+        await StartStreaming(DigitsWith(3, 3, 3, 3, 3, 3, 2, 3, 3, 3));
+
+        Assert.Equal(6, Vm.SelectedDigit);
+        Assert.Equal(new[] { 6 }, Vm.Digits.Where(c => c.IsSelected).Select(c => c.Digit));
+        Assert.Equal(6, Vm.Timeline.SelectedDigit);
+    }
+
+    [Fact]
+    public async Task A_tie_for_lowest_selects_the_smaller_digit()
+    {
+        await StartStreaming(DigitsWith(3, 3, 3, 1, 3, 1, 3, 3, 3, 3));
+
+        Assert.Equal(3, Vm.SelectedDigit);
+    }
+
+    [Fact]
+    public async Task A_symbol_switch_selects_the_lowest_digit_of_the_new_symbol()
+    {
+        await StartStreaming(DigitsWith(2, 2, 1, 2, 2, 2, 2, 2, 2, 2));
+        Assert.Equal(2, Vm.SelectedDigit);
+
+        Vm.SelectedSymbol = Vm.Symbols.Single(s => s.Code == "R_10");
+        _feed.LoadHistory(R10, _time.GetUtcNow(),
+            [.. DigitsWith(2, 2, 2, 2, 2, 2, 2, 2, 1, 2).Select((d, i) => Tick.Create(R10, DateTimeOffset.FromUnixTimeSeconds(2_000_000 + i), 100m + d / 1000m))]);
+
+        Assert.Equal(8, Vm.SelectedDigit);
+    }
+
+    [Fact]
+    public async Task A_reconnect_keeps_the_digit_the_user_picked()
+    {
+        await StartStreaming(DigitsWith(2, 2, 1, 2, 2, 2, 2, 2, 2, 2));
+        Vm.SelectDigitCommand.Execute(7);
+
+        // Reconnect: the feed reloads the same symbol's history, in which another digit is lowest.
+        _feed.LoadHistory(R100, _time.GetUtcNow(), [.. DigitsWith(2, 1, 2, 2, 2, 2, 2, 2, 2, 2).Select((d, i) => TickOf(R100, 100 + i, d))]);
+
+        Assert.Equal(7, Vm.SelectedDigit);
+    }
+
+    [Fact]
+    public async Task Every_start_uses_a_timeline_of_1000_ticks()
+    {
+        await Vm.StartAsync(CancellationToken.None);
+
+        Assert.Equal([50, 100, 250, 500, 750, 1000], Vm.TimelineLengths);
+        Assert.Equal(1000, Vm.SelectedTimelineLength);
+        Assert.Equal(1000, Vm.Timeline.Length);
+    }
+
+    [Fact]
+    public async Task A_shorter_timeline_recounts_the_frequencies_over_the_newest_ticks_and_keeps_the_digit()
+    {
+        // 100 ticks: the oldest 50 are all 1s, the newest 50 are five of each digit.
+        var digits = Enumerable.Repeat(1, 50).Concat(DigitsWith(5, 5, 5, 5, 5, 5, 5, 5, 5, 5)).ToArray();
+        await StartStreaming(digits);
+        Vm.SelectDigitCommand.Execute(1);
+        var changes = new List<TimelineChangeKind>();
+        Vm.Timeline.Changed += (_, k) => changes.Add(k);
+
+        Vm.SelectedTimelineLength = 50;
+
+        Assert.Equal(50, Vm.Timeline.Length);
+        Assert.All(Vm.Digits, c => Assert.Equal("10.0%", c.PercentageText));
+        Assert.All(Vm.Digits, c => Assert.Equal(DigitRank.Middle, c.Rank));
+        Assert.Equal(1, Vm.SelectedDigit);
+        Assert.Equal([TimelineChangeKind.Redraw], changes);
+        // Slot 49 is the newest tick; slot 0 is the 50th newest, not the oldest held.
+        Assert.Equal(5, Enumerable.Range(0, 50).Count(Vm.Timeline.IsMark));
+
+        Vm.SelectedTimelineLength = 1000;
+
+        Assert.Equal("55.0%", Vm.Digits[1].PercentageText);   // over the 100 ticks actually held
+    }
+
+    [Fact]
+    public async Task A_live_tick_is_counted_over_the_timeline_length()
+    {
+        await StartStreaming(DigitsWith(5, 5, 5, 5, 5, 5, 5, 5, 5, 5));
+        Vm.SelectedTimelineLength = 50;
+
+        _feed.SendTick(TickOf(R100, 1000, 9), _time.GetUtcNow());
+
+        // The oldest of the 50 (a 0) dropped out of the count, a 9 came in.
+        Assert.Equal("8.0%", Vm.Digits[0].PercentageText);
+        Assert.Equal("12.0%", Vm.Digits[9].PercentageText);
     }
 }

@@ -1,5 +1,4 @@
 using System.Collections.ObjectModel;
-using System.Globalization;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using LastDigit.Core;
@@ -31,6 +30,7 @@ public sealed partial class BarViewModel : ObservableObject, IDisposable
     private int _loadingSymbols;     // 1 while a symbol-list request runs (set from any thread)
     private bool _applyingSymbol;   // set while the code (not the user) changes SelectedSymbol
     private ITimer? _statusTimer;
+    private bool _autoSelectPending = true;  // the next history (start or symbol switch) picks the lowest digit
 
     public BarViewModel(
         ITickFeed feed,
@@ -49,9 +49,7 @@ public sealed partial class BarViewModel : ObservableObject, IDisposable
         _connection = feed.State;
 
         Digits = [.. Enumerable.Range(0, 10).Select(d => new DigitCellViewModel(d))];
-        SelectedDigit = RestoreDigit();
-        Digits[SelectedDigit].IsSelected = true;
-        Timeline.Select(SelectedDigit);
+        Digits[0].IsSelected = true;   // until the history arrives and the lowest digit is chosen
 
         _applyingSymbol = true;
         SelectedSymbol = RestoreSymbol();
@@ -74,6 +72,13 @@ public sealed partial class BarViewModel : ObservableObject, IDisposable
 
     [ObservableProperty]
     public partial int SelectedDigit { get; private set; }
+
+    /// <summary>Timeline Lengths the user can choose from, in ticks.</summary>
+    public IReadOnlyList<int> TimelineLengths { get; } = [50, 100, 250, 500, 750, 1000];
+
+    /// <summary>The Timeline Length; also the number of newest ticks the Digit Frequencies count. Every start is 1000.</summary>
+    [ObservableProperty]
+    public partial int SelectedTimelineLength { get; set; } = TickWindow.DefaultCapacity;
 
     [ObservableProperty]
     public partial FeedStatus Status { get; private set; } = FeedStatus.Waiting;
@@ -110,7 +115,14 @@ public sealed partial class BarViewModel : ObservableObject, IDisposable
         SelectedDigit = digit;
         Digits[digit].IsSelected = true;
         Timeline.Select(digit);
-        _settings.SetString(SettingKeys.SelectedDigit, digit.ToString(CultureInfo.InvariantCulture));
+    }
+
+    partial void OnSelectedTimelineLengthChanged(int value)
+    {
+        if (value < 1)
+            return;
+        Timeline.SetLength(value);
+        UpdateDigits();   // the Selected Digit stays, even if another digit is now the lowest
     }
 
     partial void OnSelectedSymbolChanged(Symbol value)
@@ -120,6 +132,7 @@ public sealed partial class BarViewModel : ObservableObject, IDisposable
 
         // The user picked another symbol: forget the old data at once, remember the choice, and switch the feed.
         _settings.SetString(SettingKeys.SymbolCode, value.Code);
+        _autoSelectPending = true;
         ShowWindow(null);
         _lastReceivedAt = null;
         UpdateStatus();
@@ -142,6 +155,12 @@ public sealed partial class BarViewModel : ObservableObject, IDisposable
         var window = new TickWindow(history.Symbol);
         window.Reset(history.Ticks);
         ShowWindow(window);
+        if (_autoSelectPending && window.Count > 0)
+        {
+            // Start or symbol switch (not a reconnect): begin on the least frequent digit.
+            _autoSelectPending = false;
+            SelectDigit(LowestDigit());
+        }
         _lastReceivedAt = history.ReceivedAt;
         UpdateStatus();
 
@@ -170,7 +189,7 @@ public sealed partial class BarViewModel : ObservableObject, IDisposable
 
     private void UpdateDigits()
     {
-        var statistics = _window?.GetStatistics() ?? DigitStatistics.FromCounts(new int[10]);
+        var statistics = _window?.GetStatistics(SelectedTimelineLength) ?? DigitStatistics.FromCounts(new int[10]);
         foreach (var cell in Digits)
             cell.Update(statistics[cell.Digit]);
 
@@ -259,10 +278,8 @@ public sealed partial class BarViewModel : ObservableObject, IDisposable
         }
     }
 
-    private int RestoreDigit() =>
-        int.TryParse(_settings.GetString(SettingKeys.SelectedDigit), NumberStyles.None, CultureInfo.InvariantCulture, out var d) && d is >= 0 and <= 9
-            ? d
-            : 0;
+    /// <summary>The digit with the lowest Digit Frequency; the smaller digit wins a tie.</summary>
+    private int LowestDigit() => Digits.MinBy(c => c.Count)!.Digit;
 
     /// <summary>The saved symbol; its pip size is a guess until Deriv confirms it with the history.</summary>
     private Symbol RestoreSymbol() =>
