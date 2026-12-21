@@ -24,4 +24,16 @@ public sealed class DerivOptions
 
     /// <summary>Time limit for one-off requests such as the symbol list.</summary>
     public TimeSpan RequestTimeout { get; set; } = TimeSpan.FromSeconds(15);
+
+    /// <summary>Most ticks Deriv returns for one <c>ticks_history</c> (2000 on the public endpoint, checked 2026-12-21).</summary>
+    public int HistoryPageSize { get; set; } = 2000;
+
+    /// <summary>
+    /// Length of each piece a long history download is cut into. 30 minutes holds at most 1800 ticks of a 1-second
+    /// index, so one request per piece normally suffices.
+    /// </summary>
+    public TimeSpan HistoryChunk { get; set; } = TimeSpan.FromMinutes(30);
+
+    /// <summary>Time limit for a whole history download, such as a Day History.</summary>
+    public TimeSpan DownloadTimeout { get; set; } = TimeSpan.FromSeconds(90);
 }

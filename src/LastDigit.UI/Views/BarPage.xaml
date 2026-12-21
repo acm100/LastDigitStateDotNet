@@ -24,6 +24,7 @@
         <FlyoutBase.ContextFlyout>
             <MenuFlyout>
                 <MenuFlyoutItem Text="Show digit timelines" Clicked="OnShowDigitTimelinesClicked" />
+                <MenuFlyoutItem Text="Show frequency history" Clicked="OnShowFrequencyHistoryClicked" />
                 <MenuFlyoutItem Text="Show log" Clicked="OnShowLogClicked" />
                 <MenuFlyoutSeparator />
                 <MenuFlyoutItem Text="Exit" Clicked="OnExitClicked" />
@@ -33,7 +34,7 @@
         <!-- Timeline of the Selected Digit over the Tick Window -->
         <controls:TimelineView Grid.Row="0" Timeline="{Binding Timeline}" />
 
-        <Grid Grid.Row="1" ColumnDefinitions="Auto,Auto,Auto,*,Auto" ColumnSpacing="8">
+        <Grid Grid.Row="1" ColumnDefinitions="Auto,Auto,Auto,Auto,*,Auto" ColumnSpacing="8">
 
             <!-- Observed Symbol -->
             <Picker Grid.Column="0"
@@ -73,8 +74,24 @@
                     Command="{Binding ShowDigitTimelinesCommand}"
                     ToolTipProperties.Text="Digit timelines" />
 
+            <!-- Opens the Frequency History window -->
+            <Button Grid.Column="3"
+                    Text="%"
+                    FontSize="15"
+                    Padding="0"
+                    WidthRequest="32"
+                    HeightRequest="30"
+                    MinimumWidthRequest="32"
+                    MinimumHeightRequest="30"
+                    CornerRadius="4"
+                    VerticalOptions="Center"
+                    TextColor="{x:Static ui:Palette.Foreground}"
+                    BackgroundColor="{x:Static ui:Palette.CellBackground}"
+                    Command="{Binding ShowFrequencyHistoryCommand}"
+                    ToolTipProperties.Text="Frequency history (last 24 h)" />
+
             <!-- Digit Frequencies 0–9; tap to select -->
-            <FlexLayout Grid.Column="3"
+            <FlexLayout Grid.Column="4"
                         Direction="Row"
                         AlignItems="Stretch"
                         BindableLayout.ItemsSource="{Binding Digits}">
@@ -86,7 +103,7 @@
             </FlexLayout>
 
             <!-- Feed Status bulb; click for the log window. The transparent grid enlarges the click target. -->
-            <Grid Grid.Column="4"
+            <Grid Grid.Column="5"
                   WidthRequest="28"
                   BackgroundColor="Transparent"
                   ToolTipProperties.Text="{Binding StatusDescription, StringFormat='{0} · click for log'}">

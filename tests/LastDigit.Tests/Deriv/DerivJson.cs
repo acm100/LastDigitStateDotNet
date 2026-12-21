@@ -10,6 +10,14 @@ internal static class DerivJson
          "msg_type":"history","pip_size":{{{pipSize}}},"req_id":2,"subscription":{"id":"{{{subscriptionId}}}"}}
         """;
 
+    /// <summary>Answer to a ranged <c>ticks_history</c> (no subscription).</summary>
+    public static string HistoryRange(string symbol, int reqId, string pipSize, params (long Epoch, string Price)[] points) =>
+        $$$"""
+        {"echo_req":{"ticks_history":"{{{symbol}}}","start":0,"end":0,"count":2000,"style":"ticks","req_id":{{{reqId}}}},
+         "history":{"prices":[{{{string.Join(",", points.Select(p => p.Price))}}}],"times":[{{{string.Join(",", points.Select(p => p.Epoch))}}}]},
+         "msg_type":"history","pip_size":{{{pipSize}}},"req_id":{{{reqId}}}}
+        """;
+
     public static string Tick(string symbol, string subscriptionId, long epoch, string quote, int pipSize = 2) =>
         $$$"""
         {"echo_req":{"ticks_history":"{{{symbol}}}","subscribe":1,"req_id":2},"msg_type":"tick","req_id":2,

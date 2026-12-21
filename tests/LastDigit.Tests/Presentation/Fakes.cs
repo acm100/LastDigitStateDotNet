@@ -77,6 +77,10 @@ internal sealed class FakeAppWindows : IAppWindows
     public void ShowLog() => LogShown++;
 
     public void ShowDigitTimelines() => DigitTimelinesShown++;
+
+    public int FrequencyHistoryShown { get; private set; }
+
+    public void ShowFrequencyHistory() => FrequencyHistoryShown++;
 }
 
 internal sealed class FakeClipboard : IClipboardService
@@ -104,9 +108,33 @@ internal sealed class QueueDispatcher : IUiDispatcher
 
     public void Post(Action action) => _queue.Enqueue(action);
 
+    public int Pending => _queue.Count;
+
     public void RunAll()
     {
         while (_queue.TryDequeue(out var action))
             action();
+    }
+}
+
+/// <summary>A history source whose downloads the test completes or fails by hand.</summary>
+internal sealed class FakeTickHistorySource : ITickHistorySource
+{
+    public List<Request> Requests { get; } = [];
+
+    public Request Latest => Requests[^1];
+
+    public Task<IReadOnlyList<Tick>> GetTicksAsync(Symbol symbol, DateTimeOffset from, DateTimeOffset to, IProgress<int>? progress,
+        CancellationToken cancellationToken)
+    {
+        var request = new Request(symbol, from, to, progress, cancellationToken);
+        Requests.Add(request);
+        cancellationToken.Register(() => request.Result.TrySetCanceled(cancellationToken));
+        return request.Result.Task;
+    }
+
+    internal sealed record Request(Symbol Symbol, DateTimeOffset From, DateTimeOffset To, IProgress<int>? Progress, CancellationToken Token)
+    {
+        public TaskCompletionSource<IReadOnlyList<Tick>> Result { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
 }

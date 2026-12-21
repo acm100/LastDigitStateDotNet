@@ -35,6 +35,8 @@ public partial class BarPage : ContentPage
 
     private void OnShowDigitTimelinesClicked(object? sender, EventArgs e) => _viewModel.ShowDigitTimelinesCommand.Execute(null);
 
+    private void OnShowFrequencyHistoryClicked(object? sender, EventArgs e) => _viewModel.ShowFrequencyHistoryCommand.Execute(null);
+
     private void OnShowLogClicked(object? sender, EventArgs e) => _viewModel.ShowLogCommand.Execute(null);
 
     private void OnExitClicked(object? sender, EventArgs e) => Application.Current?.Quit();

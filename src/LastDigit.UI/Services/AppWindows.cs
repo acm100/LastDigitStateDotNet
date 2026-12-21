@@ -5,7 +5,7 @@ using LastDigit.UI.Views;
 namespace LastDigit.UI.Services;
 
 /// <summary>
-/// The bar's extra windows: the log and Digit Timelines. Normal windows (title bar, movable, resizable),
+/// The bar's extra windows: the log, Digit Timelines and Frequency History. Normal windows (title bar, movable, resizable),
 /// at most one of each; showing an open one brings it forward. Size and place are not remembered.
 /// </summary>
 public sealed class AppWindows : IAppWindows
@@ -16,6 +16,7 @@ public sealed class AppWindows : IAppWindows
     private readonly IServiceProvider _services;
     private Window? _log;
     private Window? _digitTimelines;
+    private Window? _frequencyHistory;
 
     public AppWindows(IServiceProvider services) => _services = services;
 
@@ -44,10 +45,26 @@ public sealed class AppWindows : IAppWindows
         return window;
     });
 
+    /// <summary>
+    /// The Frequency History downloads the Day History when it opens and follows live ticks only while it is open:
+    /// closing it disposes its view model, which stops both and lets the day of ticks go.
+    /// </summary>
+    public void ShowFrequencyHistory() => Show(() => _frequencyHistory, w => _frequencyHistory = w, () =>
+    {
+        var page = _services.GetRequiredService<FrequencyHistoryPage>();
+        var window = new Window(page) { Width = 1100, Height = 560 };
+        window.SetBinding(Window.TitleProperty, new Binding(nameof(BarViewModel.SelectedSymbol),
+            converter: new SymbolShortNameConverter(), stringFormat: "Frequency History · {0}",
+            source: _services.GetRequiredService<BarViewModel>()));
+        window.Destroying += (_, _) => page.ViewModel.Dispose();
+        page.ViewModel.Start();
+        return window;
+    });
+
     /// <summary>Closes every extra window; used when the bar itself closes.</summary>
     public void CloseAll()
     {
-        foreach (var window in new[] { _log, _digitTimelines })
+        foreach (var window in new[] { _log, _digitTimelines, _frequencyHistory })
         {
             if (window is not null)
                 Application.Current?.CloseWindow(window);

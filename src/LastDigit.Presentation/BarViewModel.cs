@@ -107,6 +107,10 @@ public sealed partial class BarViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private void ShowDigitTimelines() => _windows.ShowDigitTimelines();
 
+    /// <summary>The button after it opens the Frequency History window.</summary>
+    [RelayCommand]
+    private void ShowFrequencyHistory() => _windows.ShowFrequencyHistory();
+
     [RelayCommand]
     private void SelectDigit(int digit)
     {

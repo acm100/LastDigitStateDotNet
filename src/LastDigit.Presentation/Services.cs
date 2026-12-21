@@ -38,4 +38,6 @@ public interface IAppWindows
     void ShowLog();
 
     void ShowDigitTimelines();
+
+    void ShowFrequencyHistory();
 }

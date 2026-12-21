@@ -7,7 +7,7 @@ namespace LastDigit.Deriv;
 
 public static class DerivServiceCollectionExtensions
 {
-    /// <summary>Registers Deriv as the app's <see cref="ITickFeed"/>.</summary>
+    /// <summary>Registers Deriv as the app's <see cref="ITickFeed"/> and <see cref="ITickHistorySource"/>.</summary>
     public static IServiceCollection AddDerivTickFeed(this IServiceCollection services, Action<DerivOptions>? configure = null)
     {
         var options = new DerivOptions();
@@ -17,6 +17,7 @@ public static class DerivServiceCollectionExtensions
         services.TryAddSingleton(TimeProvider.System);
         services.AddSingleton<IDerivTransportFactory, WebSocketTransportFactory>();
         services.AddSingleton<ITickFeed, DerivTickFeed>();
+        services.AddSingleton<ITickHistorySource, DerivTickHistory>();
         return services;
     }
 }

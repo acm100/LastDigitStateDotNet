@@ -1,0 +1,86 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!--
+  Frequency History: every digit's Digit Frequency, minute by minute, over the last 24 hours.
+  Its Timeline Length box is the bar's own (same value), so changing the length in either place recomputes the chart.
+  The legend shows each digit's newest frequency; clicking a digit selects it, as a digit cell does.
+-->
+<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             xmlns:vm="clr-namespace:LastDigit.Presentation;assembly=LastDigit.Presentation"
+             xmlns:controls="clr-namespace:LastDigit.UI.Controls"
+             xmlns:conv="clr-namespace:LastDigit.UI.Converters"
+             xmlns:ui="clr-namespace:LastDigit.UI"
+             x:Class="LastDigit.UI.Views.FrequencyHistoryPage"
+             x:DataType="vm:FrequencyHistoryViewModel"
+             Title="Frequency History"
+             BackgroundColor="{x:Static ui:Palette.Background}">
+
+    <ContentPage.Resources>
+        <conv:SelectionToSwatchConverter x:Key="SelectionToSwatch" />
+        <conv:SelectionToStrokeConverter x:Key="SelectionToStroke" />
+    </ContentPage.Resources>
+
+    <Grid RowDefinitions="Auto,Auto,*" RowSpacing="8" Padding="10">
+
+        <HorizontalStackLayout Spacing="10">
+            <Picker WidthRequest="110"
+                    FontSize="12"
+                    VerticalOptions="Center"
+                    TextColor="{x:Static ui:Palette.Foreground}"
+                    BackgroundColor="{x:Static ui:Palette.CellBackground}"
+                    ItemsSource="{Binding Bar.TimelineLengths}"
+                    SelectedItem="{Binding Bar.SelectedTimelineLength}"
+                    ItemDisplayBinding="{Binding ., StringFormat='{0} ticks', x:DataType=x:Int32}" />
+            <ActivityIndicator IsRunning="{Binding IsLoading}"
+                               IsVisible="{Binding IsLoading}"
+                               Color="{x:Static ui:Palette.Accent}"
+                               WidthRequest="18"
+                               HeightRequest="18"
+                               VerticalOptions="Center" />
+            <Label Text="{Binding Status}"
+                   FontSize="12"
+                   VerticalOptions="Center"
+                   TextColor="{x:Static ui:Palette.Muted}" />
+            <Button Text="Retry"
+                    FontSize="12"
+                    Padding="10,0"
+                    HeightRequest="28"
+                    MinimumHeightRequest="28"
+                    CornerRadius="4"
+                    VerticalOptions="Center"
+                    IsVisible="{Binding HasFailed}"
+                    TextColor="{x:Static ui:Palette.Foreground}"
+                    BackgroundColor="{x:Static ui:Palette.CellBackground}"
+                    Command="{Binding RetryCommand}" />
+        </HorizontalStackLayout>
+
+        <!-- Legend: digit, newest frequency; the Selected Digit has the accent swatch and outline -->
+        <HorizontalStackLayout Grid.Row="1" Spacing="6" BindableLayout.ItemsSource="{Binding Legend}">
+            <BindableLayout.ItemTemplate>
+                <DataTemplate x:DataType="vm:FrequencyLegendItem">
+                    <Border Padding="8,3"
+                            StrokeThickness="2"
+                            StrokeShape="RoundRectangle 4"
+                            BackgroundColor="{x:Static ui:Palette.CellBackground}"
+                            Stroke="{Binding IsSelected, Converter={StaticResource SelectionToStroke}}">
+                        <Border.GestureRecognizers>
+                            <TapGestureRecognizer
+                                Command="{Binding SelectDigitCommand, Source={RelativeSource AncestorType={x:Type vm:FrequencyHistoryViewModel}}, x:DataType=vm:FrequencyHistoryViewModel}"
+                                CommandParameter="{Binding Digit}" />
+                        </Border.GestureRecognizers>
+                        <HorizontalStackLayout Spacing="6">
+                            <BoxView WidthRequest="12"
+                                     HeightRequest="3"
+                                     VerticalOptions="Center"
+                                     Color="{Binding IsSelected, Converter={StaticResource SelectionToSwatch}}" />
+                            <Label Text="{Binding Digit}" FontSize="12" FontAttributes="Bold" TextColor="{x:Static ui:Palette.Foreground}" />
+                            <Label Text="{Binding Latest}" FontSize="12" TextColor="{x:Static ui:Palette.Foreground}" />
+                        </HorizontalStackLayout>
+                    </Border>
+                </DataTemplate>
+            </BindableLayout.ItemTemplate>
+        </HorizontalStackLayout>
+
+        <controls:FrequencyChartView Grid.Row="2" Model="{Binding .}" />
+    </Grid>
+</ContentPage>

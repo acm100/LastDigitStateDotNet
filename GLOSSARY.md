@@ -50,6 +50,14 @@ _Avoid_: Span, zoom, range, period
 A separate view with one **Timeline** for each digit 0–9, over the same **Ticks** and **Timeline Length**, so every **Tick** marks exactly one of the ten lines.
 _Avoid_: Overview, board, grid, all timelines
 
+**Day History**:
+The **Ticks** of the observed **Symbol** from the last 24 hours, downloaded from Deriv when the **Frequency History** opens and kept current by live **Ticks** only while it stays open. Unlike the **Tick Window**, it is not limited to 1000 **Ticks**.
+_Avoid_: Full history, archive, day buffer
+
+**Frequency History**:
+A separate view of the **Digit Frequency** of every digit 0–9, minute by minute, over the **Day History**: each minute's value is counted over the **Timeline Length** **Ticks** ending at that minute's last **Tick**, so it is recomputed whenever the **Timeline Length** changes. The **Selected Digit**'s line is emphasised.
+_Avoid_: Frequency chart, percentage graph, history window
+
 **Feed Status**:
 Whether **Ticks** are currently arriving from Deriv: live, waiting (connecting, loading, or quiet for too long), or down.
 _Avoid_: Connection state, health

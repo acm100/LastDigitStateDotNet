@@ -33,6 +33,16 @@ public sealed class SelectionToStrokeConverter : IValueConverter
         throw new NotSupportedException();
 }
 
+/// <summary>IsSelected → line colour of a Frequency History legend swatch: accent for the Selected Digit, grey otherwise.</summary>
+public sealed class SelectionToSwatchConverter : IValueConverter
+{
+    public object? Convert(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+        value is true ? Palette.Accent : Palette.Muted;
+
+    public object? ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+        throw new NotSupportedException();
+}
+
 /// <summary>Feed Status → bulb brush.</summary>
 public sealed class FeedStatusToColorConverter : IValueConverter
 {

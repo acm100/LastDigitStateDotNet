@@ -26,6 +26,18 @@ public static class DerivRequests
         w.WriteNumber("req_id", reqId);
     });
 
+    /// <summary>Past ticks with quote times from <paramref name="start"/> to <paramref name="end"/> (Unix seconds); no subscription.
+    /// Deriv returns the newest <paramref name="count"/> of them.</summary>
+    public static string TicksHistoryRange(string symbolCode, long start, long end, int count, int reqId) => Write(w =>
+    {
+        w.WriteString("ticks_history", symbolCode);
+        w.WriteNumber("start", start);
+        w.WriteNumber("end", end);
+        w.WriteNumber("count", count);
+        w.WriteString("style", "ticks");
+        w.WriteNumber("req_id", reqId);
+    });
+
     public static string ForgetAllTicks(int reqId) => Write(w =>
     {
         w.WriteString("forget_all", "ticks");
