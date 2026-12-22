@@ -24,10 +24,12 @@ public class ModelFeaturesTests
     private static JsonElement Case(string name) =>
         Vectors.GetProperty("cases").EnumerateArray().Single(c => c.GetProperty("name").GetString() == name);
 
+    private static Symbol SymbolWith(PipSize pipSize) => new("R_100", "Volatility 100 Index", pipSize);
+
     private static (List<Tick> Ticks, int Newest, PipSize PipSize) TicksOf(JsonElement testCase)
     {
         var pipSize = new PipSize(testCase.GetProperty("pip_size").GetInt32());
-        var symbol = new Symbol("R_100", "Volatility 100 Index", pipSize);
+        var symbol = SymbolWith(pipSize);
         var ticks = new List<Tick>();
         foreach (var segment in testCase.GetProperty("segments").EnumerateArray())
         {
@@ -74,7 +76,7 @@ public class ModelFeaturesTests
     public void No_feature_reads_a_Tick_after_the_newest(string name)
     {
         var (ticks, newest, pipSize) = TicksOf(Case(name));
-        var symbol = new Symbol("R_100", "Volatility 100 Index", pipSize);
+        var symbol = SymbolWith(pipSize);
         var laterChanged = ticks.Take(newest + 1).Concat([
             Tick.Create(symbol, DateTimeOffset.FromUnixTimeSeconds(1_900_000_000), 999.99m),
             Tick.Create(symbol, DateTimeOffset.FromUnixTimeSeconds(1_900_000_001), 0.01m),

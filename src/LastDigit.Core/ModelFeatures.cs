@@ -5,7 +5,8 @@ namespace LastDigit.Core;
 /// digit study (research/src/digitstudy/features.py), and proven the same by the committed, hand-checked
 /// research/feature-test-vectors.json. Every value is a whole number, so both languages agree exactly. Each is
 /// computed from the Tick Window as it stands at the newest Tick: that Tick and up to 999 before it, never a later one.
-/// Change any feature and bump <see cref="Version"/> (here, in features.py and in the test vector file).
+/// Digit Frequencies are given as counts (with the Ticks held), so every value is a whole number. Change any feature and
+/// bump <see cref="Version"/> (here, in features.py and in the test vector file).
 /// </summary>
 public static class ModelFeatures
 {
@@ -77,11 +78,8 @@ public static class ModelFeatures
             values.Add(point?.Down ?? 0);
         }
 
-        var pip = 1m;
-        for (var i = 0; i < pipSize.Decimals; i++)
-            pip *= 10m;
         for (var k = newest; k > newest - PriceChanges; k--)
-            values.Add(k - 1 >= first ? (int)((ticks[k].Quote - ticks[k - 1].Quote) * pip) : 0);
+            values.Add(k - 1 >= first ? pipSize.ToPips(ticks[k].Quote - ticks[k - 1].Quote) : 0);
 
         var shown = Math.Min(LastDigits, held);
         values.AddRange(Enumerable.Repeat(NoDigit, LastDigits - shown));

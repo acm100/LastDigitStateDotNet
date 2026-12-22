@@ -12,6 +12,8 @@ import math
 from collections.abc import Sequence
 from decimal import Decimal
 
+from digitstudy.collector import Tick
+
 FEATURE_VERSION = 1
 WINDOW = 1000  # the bar's Tick Window
 FREQUENCY_LENGTHS = (50, 100, 250, 1000)
@@ -60,37 +62,39 @@ def jump_averages(digits: Sequence[int], first: int, newest: int, period: int) -
     return tuple(round_away_from_zero(sum(j) / len(j)) if j else 0 for j in (up, down))  # type: ignore[return-value]
 
 
-def features(quotes: Sequence[Decimal], digits: Sequence[int], pip_size: int, newest: int) -> list[int]:
-    """The feature vector for the Tick at `newest`, in LAYOUT order."""
-    first = window_start(newest)
-    held = newest - first + 1
+def features(ticks: Sequence[Tick], pip_size: int, newest: int) -> list[int]:
+    """The feature vector for the Tick at `newest`, in LAYOUT order. Digit Frequencies are given as counts (with the
+    Ticks held), so every value is a whole number."""
+    held_ticks = ticks[window_start(newest):newest + 1]   # the Tick Window; positions below are within it
+    digits = [tick.last_digit for tick in held_ticks]
+    held = len(digits)
+    last = held - 1
     values = [held]
 
     for length in FREQUENCY_LENGTHS:
         counts = [0] * 10
-        for k in range(newest - min(length, held) + 1, newest + 1):
-            counts[digits[k]] += 1
+        for digit in digits[held - min(length, held):]:
+            counts[digit] += 1
         values += counts
 
     doubles = [0] * 10
-    for k in range(newest - min(DOUBLES_LENGTH, held) + 2, newest + 1):
+    for k in range(held - min(DOUBLES_LENGTH, held) + 1, held):
         if digits[k] == digits[k - 1]:
             doubles[digits[k]] += 1
     values += doubles
 
     since = [held] * 10
-    for k in range(newest, first - 1, -1):
+    for k in range(last, -1, -1):
         if since[digits[k]] == held:
-            since[digits[k]] = newest - k
+            since[digits[k]] = last - k
     values += since
 
     for period in AVERAGE_PERIODS:
-        values += jump_averages(digits, first, newest, period)
+        values += jump_averages(digits, 0, last, period)
 
     pip = Decimal(10) ** pip_size
-    values += [int((quotes[k] - quotes[k - 1]) * pip) if k - 1 >= first else 0
-               for k in range(newest, newest - PRICE_CHANGES, -1)]
+    values += [int((held_ticks[k].quote - held_ticks[k - 1].quote) * pip) if k >= 1 else 0
+               for k in range(last, last - PRICE_CHANGES, -1)]
 
-    newest_digits = list(digits[newest - min(LAST_DIGITS, held) + 1:newest + 1])
-    values += [NO_DIGIT] * (LAST_DIGITS - len(newest_digits)) + newest_digits
+    values += [NO_DIGIT] * (LAST_DIGITS - min(LAST_DIGITS, held)) + digits[held - min(LAST_DIGITS, held):]
     return values

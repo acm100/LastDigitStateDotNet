@@ -90,7 +90,7 @@ Two parts, built so that an honest "no edge" answer is a possible and expected o
 - **Collector.** It talks to the public **Tick** endpoint (as in ADR 0002) and covers the 30 complete UTC days before today, newest day first. Each day is asked for in half-hour windows, asked again whenever a page comes back full, and saved as one file per day with a progress marker, so a run resumes with the first unfinished day. A dropped connection is retried automatically. It records in a data summary the gaps (intervals longer than the symbol's usual spacing, the period's edges included) and duplicate **Ticks** (each kept once). Storage is the user's local app data, in a research folder beside the trades.
 - **Payout table.** Payouts are per contract type, predicted digit and **Duration**. They come from the contract CSVs first. A one-off fetch fills the rest, asking Deriv for a price ("proposal") over a Demo connection, using the existing Login flow with the token held in memory only. The table is stored with the data, not in the repository.
 - **Features.** One versioned feature definition, written once in each language:
-  - **Digit Frequencies** over 50/100/250/1000 **Ticks**;
+  - **Digit Frequencies** over 50/100/250/1000 **Ticks** (as counts, with the number of **Ticks** held, so that every feature is a whole number and both languages agree exactly);
   - **Double** counts;
   - the absence length of each digit;
   - the **Jump Volatility**'s upward and downward averages;

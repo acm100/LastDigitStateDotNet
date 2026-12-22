@@ -44,6 +44,9 @@ public readonly record struct PipSize
         return (int)Math.Abs(scaled % 10m);
     }
 
+    /// <summary>A change in the quote counted in pips (the smallest step): with 2 decimals, −0.09 → −9.</summary>
+    public int ToPips(decimal change) => (int)(change * Pow10(Decimals));
+
     /// <summary>The quote as Deriv displays it, e.g. 1234.50.</summary>
     public string Format(decimal quote) =>
         quote.ToString("F" + Decimals, System.Globalization.CultureInfo.InvariantCulture);
