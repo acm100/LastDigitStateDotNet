@@ -48,6 +48,8 @@ public static class UiServiceCollectionExtensions
         // The Strategy: one view model per open window; every Contract also goes to the daily CSV beside the logs.
         services.AddSingleton<IContractRecorder>(sp => new CsvContractRecorder(
             CsvContractRecorder.DefaultFolder(), sp.GetRequiredService<ILogger<CsvContractRecorder>>()));
+        // The Model Strategy prices its Contracts from the digit study's payout table; each head adds the models.
+        services.AddSingleton<IPayoutTableSource>(_ => new CsvPayoutTableSource(PayoutTableExporter.DefaultFolder()));
         services.AddTransient<StrategyViewModel>();
         services.AddTransient<StrategyPage>();
         return services;

@@ -34,6 +34,10 @@ public static class SettingKeys
     public const string StrategyWaitingUnit = "strategy_waiting_unit";
     public const string StrategyLossLimitEnabled = "strategy_loss_limit_enabled";
     public const string StrategyLossLimit = "strategy_loss_limit";
+    public const string StrategyMinimumEdge = "strategy_minimum_edge";
+
+    /// <summary>The Model Strategy's chosen model, by its kind ("frequency", "logistic", "gru").</summary>
+    public const string StrategyModel = "strategy_model";
 }
 
 /// <summary>Puts text on the system clipboard.</summary>

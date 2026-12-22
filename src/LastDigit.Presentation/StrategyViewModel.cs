@@ -22,8 +22,12 @@ public enum WaitingUnit
 /// for at least the Minimum Absence, buys on that digit. All three are judged on the Timeline Length Ticks before it.</item>
 /// <item>Digit Drought: any Tick buys on the Least Frequent Digit over the newest Timeline Length Ticks, unless that
 /// digit is a Jump Landing at the Strategy's own Average Period.</item>
+/// <item>Over/Under: Over 2 when 0–2 are the least frequent digits, Under 7 when 7–9 are.</item>
+/// <item>Model (docs/specs/model-strategy.md): any Tick buys the priced Contract that the chosen model of the digit
+/// study gives the best expected profit, if that is at least the Minimum Edge of the Stake. Only on a Demo Account
+/// unless the model is trusted.</item>
 /// </list>
-/// Both buy a Contract of the chosen type (Differs or Matches). While the feed is not live it pauses (buys nothing) and
+/// Double and Digit Drought buy a Contract of the chosen type (Differs or Matches). While the feed is not live it pauses (buys nothing) and
 /// goes on when ticks return. It stops on Stop, when Trade Mode goes off, the Symbol changes, the feed stays not live for
 /// over <see cref="NotLiveGrace"/>, the Loss Limit is reached, or the window closes. One instance per open window; <see cref="Dispose"/> it when the window closes. UI thread only.
 /// </summary>
@@ -35,6 +39,11 @@ public sealed partial class StrategyViewModel : ObservableObject, IDisposable
     /// <summary>How long the feed may stay not live (a quiet spell, a reconnect) before the Strategy Run stops.</summary>
     public static readonly TimeSpan NotLiveGrace = TimeSpan.FromMinutes(1);
 
+    /// <summary>Why Start is refused for a model that hasn't passed the gate, on a Real Account.</summary>
+    public const string DemoOnly = "Demo only: this model has not beaten the Break-even Rate";
+
+    private const decimal MaxMinimumEdge = 50m;
+
     private readonly BarViewModel _bar;
     private readonly IContractRecorder _recorder;
     private readonly ISettingsStore _settings;
@@ -42,6 +51,11 @@ public sealed partial class StrategyViewModel : ObservableObject, IDisposable
     private readonly IUiDispatcher _ui;
     private readonly TimeProvider _time;
     private readonly ILogger<StrategyViewModel> _logger;
+    private readonly IPayoutTableSource _payoutTables;
+    private readonly IReadOnlyList<IDigitModel> _models;   // every model the study saved; freed on Dispose
+    private string _modelKind = "";                         // the chosen model, by kind
+    private IReadOnlyDictionary<DigitContract, decimal> _payouts = new Dictionary<DigitContract, decimal>();
+    private string _payoutsSymbol = "";                     // whose payout table _payouts is
 
     // State of the current Strategy Run.
     private decimal _baseStake;
@@ -53,6 +67,8 @@ public sealed partial class StrategyViewModel : ObservableObject, IDisposable
     private string _runSymbol = "";           // the Symbol the Strategy Run started on
     private StrategyKind _strategy;
     private ITimer? _notLiveTimer;            // running while paused: stops the run when the grace runs out
+    private decimal _minimumEdge;              // the Minimum Edge, as a share of the Stake
+    private IDigitModel? _runModel;            // the Model Strategy's model for this Strategy Run
 
     public StrategyViewModel(
         BarViewModel bar,
@@ -62,7 +78,9 @@ public sealed partial class StrategyViewModel : ObservableObject, IDisposable
         IFolderOpener folders,
         IUiDispatcher ui,
         TimeProvider time,
-        ILogger<StrategyViewModel> logger)
+        ILogger<StrategyViewModel> logger,
+        IDigitModelSource models,
+        IPayoutTableSource payoutTables)
     {
         _bar = bar;
         Trade = trade;
@@ -72,6 +90,8 @@ public sealed partial class StrategyViewModel : ObservableObject, IDisposable
         _ui = ui;
         _time = time;
         _logger = logger;
+        _payoutTables = payoutTables;
+        _models = models.Load();
         RestoreSettings();
         _bar.Timeline.Changed += OnTimelineChanged;
         _bar.PropertyChanged += OnBarChanged;
@@ -84,7 +104,11 @@ public sealed partial class StrategyViewModel : ObservableObject, IDisposable
 
     public bool IsTradeModeOff => !Trade.IsOn;
 
-    public IReadOnlyList<int> Durations { get; } = [.. Enumerable.Range(1, 10)];
+    /// <summary>The Durations to choose from: 1 to 10, or for the Model Strategy those its models cover.</summary>
+    public IReadOnlyList<int> Durations => IsModelStrategy
+        ? [.. _models.Where(m => m.Description.SymbolCode == _bar.SelectedSymbol.Code).Select(m => m.Description.Duration)
+            .Distinct().Order()]
+        : [.. Enumerable.Range(1, 10)];
 
     public IReadOnlyList<WaitingUnit> WaitingUnits { get; } = [WaitingUnit.Minutes, WaitingUnit.Hours];
 
@@ -111,6 +135,11 @@ public sealed partial class StrategyViewModel : ObservableObject, IDisposable
                 OnPropertyChanged(nameof(IsDigitDroughtStrategy));
                 OnPropertyChanged(nameof(IsContractTypeChoosable));
                 OnPropertyChanged(nameof(StrategyHint));
+                OnPropertyChanged(nameof(IsModelStrategy));
+                OnPropertyChanged(nameof(Durations));
+                if (IsModelStrategy && Durations is [var first, ..] && !Durations.Contains(Duration))
+                    Duration = first;
+                OnModelsChanged();
                 return;
             }
             OnPropertyChanged();   // let a picker that moved snap back
@@ -133,16 +162,77 @@ public sealed partial class StrategyViewModel : ObservableObject, IDisposable
 
     public bool IsDigitDroughtStrategy => Strategy == StrategyKind.DigitDrought;
 
+    public bool IsModelStrategy => Strategy == StrategyKind.Model;
+
     /// <summary>One line on what the chosen Strategy buys, beside the combo box.</summary>
     public string StrategyHint => Strategy switch
     {
         StrategyKind.DigitDrought => "buys the least frequent digit unless it is a Jump Landing",
         StrategyKind.OverUnder => "buys Over 2 when 0–2 are the least frequent digits, Under 7 when 7–9 are",
+        StrategyKind.Model => "buys the Contract its model gives the best expected profit, if it clears the Minimum Edge",
         _ => "buys the least frequent digit when a tick ends in it after a Double",
     };
 
-    /// <summary>Whether the Differs/Matches toggle applies: not to the Over/Under Strategy, whose condition picks the type.</summary>
-    public bool IsContractTypeChoosable => Strategy != StrategyKind.OverUnder;
+    /// <summary>Whether the Differs/Matches toggle applies: not to Over/Under or Model, which pick the type themselves.</summary>
+    public bool IsContractTypeChoosable => Strategy is StrategyKind.Double or StrategyKind.DigitDrought;
+
+    // ---- the Model Strategy's model and Minimum Edge ------------------------------------------------
+
+    /// <summary>The models for the Volatility index and Duration, simplest first, as the study's ladder.</summary>
+    private IReadOnlyList<IDigitModel> FittingModels =>
+        [.. _models.Where(m => m.Description.SymbolCode == _bar.SelectedSymbol.Code && m.Description.Duration == Duration)];
+
+    /// <summary>The models to choose from, by their titles; empty when none fits.</summary>
+    public IReadOnlyList<string> ModelTitles => [.. FittingModels.Select(m => m.Description.Title)];
+
+    /// <summary>The chosen model as a position in <see cref="ModelTitles"/>: the remembered one, else the first.</summary>
+    public int ModelIndex
+    {
+        get
+        {
+            var fitting = FittingModels;
+            var chosen = fitting.ToList().FindIndex(m => m.Description.Kind == _modelKind);
+            return chosen >= 0 ? chosen : fitting.Count > 0 ? 0 : -1;
+        }
+        set
+        {
+            var fitting = FittingModels;
+            if (!IsRunning && value >= 0 && value < fitting.Count)
+                _modelKind = fitting[value].Description.Kind;
+            OnModelsChanged();
+        }
+    }
+
+    private IDigitModel? ChosenModel => ModelIndex is var i and >= 0 ? FittingModels[i] : null;
+
+    /// <summary>The chosen model's gate result, and whether it may trade on a Real Account.</summary>
+    public string ModelText => ChosenModel?.Description is { } d
+        ? $"the gate {d.Gate.Text}" + (d.Trusted ? ": trusted on any Account" : " · Demo only")
+        : "";
+
+    /// <summary>The expected profit, in % of the Stake, the Model Strategy requires before it buys: 0 to 50.</summary>
+    [ObservableProperty]
+    public partial string MinimumEdge { get; set; } = "1";
+
+    private void OnModelsChanged()
+    {
+        OnPropertyChanged(nameof(ModelTitles));
+        OnPropertyChanged(nameof(ModelIndex));
+        OnPropertyChanged(nameof(ModelText));
+        Validate();
+    }
+
+    /// <summary>The payout table of the Volatility index, read again when it changes or a Strategy Run starts.</summary>
+    private IReadOnlyDictionary<DigitContract, decimal> Payouts(bool fresh = false)
+    {
+        var code = _bar.SelectedSymbol.Code;
+        if (fresh || code != _payoutsSymbol)
+        {
+            _payouts = _payoutTables.Load(code);
+            _payoutsSymbol = code;
+        }
+        return _payouts;
+    }
 
     /// <summary>The Digit Drought Strategy's Average Period for its Jump Landings: 3, 5, 10 or 20.</summary>
     [ObservableProperty]
@@ -239,10 +329,13 @@ public sealed partial class StrategyViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private void Start()
     {
+        if (IsModelStrategy)
+            Payouts(fresh: true);
         Validate();
         if (!CanStart)
             return;
         SaveSettings();
+        _runModel = IsModelStrategy ? ChosenModel : null;
         Wins = Losses = Rejections = Unknowns = 0;
         NetProfit = 0;
         WinRateText = "—";
@@ -253,7 +346,13 @@ public sealed partial class StrategyViewModel : ObservableObject, IDisposable
         _runSymbol = _bar.SelectedSymbol.Code;
         IsRunning = true;
         UpdateState();
-        Log.Started(_logger, StrategyNames.Of(Strategy), IsContractTypeChoosable ? ContractTypeText : "Over 2 / Under 7", _baseStake, Duration, _waitingTime, _lossLimit, WinCompounding,
+        var buys = Strategy switch
+        {
+            StrategyKind.OverUnder => "Over 2 / Under 7",
+            StrategyKind.Model => $"{_runModel!.Description.Title} ({_runModel.Description.Kind}, the gate {_runModel.Description.Gate.Text}), Minimum Edge {_minimumEdge:P1}",
+            _ => ContractTypeText,
+        };
+        Log.Started(_logger, StrategyNames.Of(Strategy), buys, _baseStake, Duration, _waitingTime, _lossLimit, WinCompounding,
             Trade.ActiveAccount?.Id ?? "", _bar.SelectedSymbol.Code);
     }
 
@@ -298,6 +397,8 @@ public sealed partial class StrategyViewModel : ObservableObject, IDisposable
         _bar.Timeline.Changed -= OnTimelineChanged;
         _bar.PropertyChanged -= OnBarChanged;
         Trade.PropertyChanged -= OnTradeChanged;
+        foreach (var model in _models)
+            model.Dispose();
     }
 
     // ---- reacting to the bar, Trade Mode and the settings ----------------------------------------
@@ -308,7 +409,8 @@ public sealed partial class StrategyViewModel : ObservableObject, IDisposable
     partial void OnWaitingUnitChanged(WaitingUnit value) => Validate();
     partial void OnLossLimitEnabledChanged(bool value) => Validate();
     partial void OnLossLimitChanged(string value) => Validate();
-    partial void OnDurationChanged(int value) => Validate();
+    partial void OnDurationChanged(int value) => OnModelsChanged();
+    partial void OnMinimumEdgeChanged(string value) => Validate();
     partial void OnMinimumAbsenceChanged(int value) => Validate();
     partial void OnAveragePeriodChanged(int value) => Validate();
 
@@ -318,6 +420,11 @@ public sealed partial class StrategyViewModel : ObservableObject, IDisposable
         {
             OnPropertyChanged(nameof(CanStart));
             UpdateState();
+            return;
+        }
+        if (e.PropertyName is nameof(TradeModeViewModel.IsReal) or nameof(TradeModeViewModel.ActiveAccount))
+        {
+            Validate();   // the Demo lock
             return;
         }
         if (e.PropertyName != nameof(TradeModeViewModel.IsOn))
@@ -334,6 +441,8 @@ public sealed partial class StrategyViewModel : ObservableObject, IDisposable
         {
             case nameof(BarViewModel.SelectedSymbol):
                 StopRun("The Volatility index was switched.");
+                OnPropertyChanged(nameof(Durations));
+                OnModelsChanged();
                 break;
             case nameof(BarViewModel.Status):
                 OnFeedStatus();
@@ -357,6 +466,7 @@ public sealed partial class StrategyViewModel : ObservableObject, IDisposable
         var prediction = Strategy switch
         {
             StrategyKind.OverUnder => OverUnderPrediction(),
+            StrategyKind.Model => ModelPrediction(),
             StrategyKind.DigitDrought => DigitDroughtDigit() is { } d ? new Prediction(ChosenType, d) : null,
             _ => DoubleDigit() is { } d ? new Prediction(ChosenType, d) : null,
         };
@@ -367,6 +477,37 @@ public sealed partial class StrategyViewModel : ObservableObject, IDisposable
 
     /// <summary>What a Strategy wants to buy on this Tick: the contract type and the predicted digit.</summary>
     private sealed record Prediction(ContractType Type, int Digit);
+
+    /// <summary>
+    /// The Model Strategy's Contract for the newest Tick, or null: the model's probabilities from the features of the
+    /// bar's Ticks up to it, and the priced Contract with the best expected profit if that clears the Minimum Edge.
+    /// </summary>
+    private Prediction? ModelPrediction()
+    {
+        if (_runModel is not { } model)
+            return null;
+        var ticks = _bar.Timeline.Ticks;
+        if (ticks.Count == 0)
+            return null;
+        IReadOnlyList<double> probabilities;
+        try
+        {
+            probabilities = model.Predict(ModelFeatures.Compute(ticks, ticks.Count - 1, _bar.SelectedSymbol.PipSize));
+        }
+        catch (Exception ex)
+        {
+            Log.ModelFailed(_logger, ex);
+            StopRun($"The model failed: {ex.Message}");
+            return null;
+        }
+        if (ExpectedProfit.Best(probabilities, Payouts(), Duration) is not { } best || (decimal)best.ExpectedProfit < _minimumEdge)
+            return null;
+        Log.ModelChose(_logger, $"{best.Contract.Type} {best.Contract.Digit}", Percent(best.WinProbability),
+            (best.ExpectedProfit >= 0 ? "+" : "−") + Percent(Math.Abs(best.ExpectedProfit)));
+        return new Prediction(best.Contract.Type, best.Contract.Digit);
+    }
+
+    private static string Percent(double share) => (share * 100).ToString("0.0", CultureInfo.InvariantCulture) + "%";
 
     /// <summary>The Differs/Matches toggle's contract type, used by the Double and Digit Drought Strategies.</summary>
     private ContractType ChosenType => IsMatches ? ContractType.Matches : ContractType.Differs;
@@ -630,7 +771,7 @@ public sealed partial class StrategyViewModel : ObservableObject, IDisposable
         var now = _time.GetUtcNow();
         StateText = _nextAllowedAt is { } at && now < at
             ? $"Waiting until {at.ToLocalTime():HH:mm:ss}"
-            : "Watching for the Least Frequent Digit";
+            : IsModelStrategy ? "Watching for an edge" : "Watching for the Least Frequent Digit";
     }
 
     private void Validate()
@@ -652,6 +793,10 @@ public sealed partial class StrategyViewModel : ObservableObject, IDisposable
             error = "The Average Period must be 3, 5, 10 or 20.";
         else if (LossLimitEnabled && (!TryParseAmount(LossLimit, out var limit) || limit <= 0))
             error = "Enter a Loss Limit above 0, or switch it off.";
+        else if (!TryParseAmount(MinimumEdge, out var edge) || edge > MaxMinimumEdge)
+            error = "The Minimum Edge must be from 0% to 50%.";
+        else if (IsModelStrategy)
+            error = ModelError();
 
         if (error.Length == 0)
         {
@@ -659,9 +804,24 @@ public sealed partial class StrategyViewModel : ObservableObject, IDisposable
             TryParseAmount(WaitingTime, out var value);
             _waitingTime = WaitingSpan(value);
             _lossLimit = LossLimitEnabled && TryParseAmount(LossLimit, out var l) ? l : null;
+            TryParseAmount(MinimumEdge, out var percent);
+            _minimumEdge = percent / 100m;
         }
         ValidationError = error;
         OnPropertyChanged(nameof(CanStart));
+    }
+
+    /// <summary>Why the Model Strategy can't start with these settings; empty when it can.</summary>
+    private string ModelError()
+    {
+        var symbol = _bar.SelectedSymbol.Code;
+        if (ChosenModel is not { } model)
+            return $"No model fits {symbol} at Duration {Duration}: run the digit study (digitstudy report).";
+        if (!Payouts().Keys.Any(c => c.Duration == Duration))
+            return $"No payouts for {symbol} at Duration {Duration}: run digitstudy payouts.";
+        if (!model.Description.Trusted && Trade.IsReal)
+            return DemoOnly;
+        return "";
     }
 
     private TimeSpan WaitingSpan(decimal value)
@@ -694,6 +854,8 @@ public sealed partial class StrategyViewModel : ObservableObject, IDisposable
             WaitingUnit = unit;
         LossLimitEnabled = _settings.GetString(SettingKeys.StrategyLossLimitEnabled) != "false";
         LossLimit = _settings.GetString(SettingKeys.StrategyLossLimit) ?? LossLimit;
+        MinimumEdge = _settings.GetString(SettingKeys.StrategyMinimumEdge) ?? MinimumEdge;
+        _modelKind = _settings.GetString(SettingKeys.StrategyModel) ?? "";
     }
 
     private void SaveSettings()
@@ -709,6 +871,9 @@ public sealed partial class StrategyViewModel : ObservableObject, IDisposable
         _settings.SetString(SettingKeys.StrategyWaitingUnit, WaitingUnit.ToString());
         _settings.SetString(SettingKeys.StrategyLossLimitEnabled, LossLimitEnabled ? "true" : "false");
         _settings.SetString(SettingKeys.StrategyLossLimit, LossLimit.Trim());
+        _settings.SetString(SettingKeys.StrategyMinimumEdge, MinimumEdge.Trim());
+        if (ChosenModel is { } model)
+            _settings.SetString(SettingKeys.StrategyModel, model.Description.Kind);
     }
 
     private static partial class Log
@@ -728,6 +893,13 @@ public sealed partial class StrategyViewModel : ObservableObject, IDisposable
 
         [LoggerMessage(Level = LogLevel.Error, Message = "Recording a Contract failed")]
         public static partial void RecordFailed(ILogger logger, Exception exception);
+
+        [LoggerMessage(Level = LogLevel.Information,
+            Message = "Model Strategy chose {Contract}: probability {Probability}, expected profit {ExpectedProfit} of the Stake")]
+        public static partial void ModelChose(ILogger logger, string contract, string probability, string expectedProfit);
+
+        [LoggerMessage(Level = LogLevel.Error, Message = "The model failed")]
+        public static partial void ModelFailed(ILogger logger, Exception exception);
 
         [LoggerMessage(Level = LogLevel.Information, Message = "Strategy paused: the feed is not live")]
         public static partial void Paused(ILogger logger);

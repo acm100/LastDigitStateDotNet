@@ -14,12 +14,16 @@ public sealed class StrategyViewModelTests : IAsyncDisposable
     private static readonly Symbol R100 = new("R_100", "Volatility 100 Index", new PipSize(2));
     private static readonly Symbol R50 = new("R_50", "Volatility 50 Index", new PipSize(4));
     private static readonly Account Demo = new("DOT1", AccountKind.Demo, "USD", 10000m);
+    private static readonly Account Real = new("CR1", AccountKind.Real, "USD", 100m);
 
     private readonly FakeTimeProvider _time = new(new DateTimeOffset(2026, 12, 22, 12, 0, 0, TimeSpan.Zero));
     private readonly FakeTickFeed _feed = new() { Symbols = () => [R100, R50] };
     private readonly ScriptedGateway _gateway = new();
     private readonly MemorySettings _settings = new();
     private readonly MemoryRecorder _recorder = new();
+    private readonly FakeModelSource _models = new();
+    private readonly MemoryPayoutTable _payouts = new();
+    private readonly RecordingLogger<StrategyViewModel> _log = new();
     private readonly BarViewModel _bar;
     private readonly TradeModeViewModel _trade;
     private StrategyViewModel? _vm;
@@ -36,7 +40,7 @@ public sealed class StrategyViewModelTests : IAsyncDisposable
     private StrategyViewModel Vm => _vm ??= NewWindow();
 
     private StrategyViewModel NewWindow() => new(_bar, _trade, _recorder, _settings, new FakeFolderOpener(), new ImmediateDispatcher(),
-        _time, NullLogger<StrategyViewModel>.Instance);
+        _time, _log, _models, _payouts);
 
     private ScriptedConnection Deriv => _gateway.Latest!;
 
@@ -57,13 +61,13 @@ public sealed class StrategyViewModelTests : IAsyncDisposable
     private static readonly int[] Fillers = [0, 1, 2, 3, 4, 5, 6, 8, 9];
     private int _filler;
 
-    /// <summary>Feed live with <paramref name="history"/>, Trade Mode on the Demo Account.</summary>
-    private async Task Ready(int[] history)
+    /// <summary>Feed live with <paramref name="history"/>, Trade Mode on the Demo Account (or <paramref name="account"/>).</summary>
+    private async Task Ready(int[] history, Account? account = null)
     {
         await _bar.StartAsync(CancellationToken.None);
         _feed.SetState(ConnectionState.Streaming);
         _feed.LoadHistory(R100, _time.GetUtcNow(), [.. history.Select(d => NextTick(d))]);
-        await _trade.StartAsync(new Login("123", "token", LoginMethod.PersonalToken, null), Demo, CancellationToken.None);
+        await _trade.StartAsync(new Login("123", "token", LoginMethod.PersonalToken, null), account ?? Demo, CancellationToken.None);
     }
 
     private async Task Running(int[]? history = null, Action<StrategyViewModel>? setUp = null)
@@ -808,5 +812,280 @@ public sealed class StrategyViewModelTests : IAsyncDisposable
         LiveTick(7);                               // live again, and ends in the Least Frequent Digit
 
         Assert.Single(Deriv.Orders);
+    }
+
+    // ---- Model Strategy -----------------------------------------------------------------------
+
+    /// <summary>R_100's prices per 1.00 of Stake, rounded: Differs 1.09 and Matches 9.50 on every digit, Over 8 6.50.</summary>
+    private void PricedTable()
+    {
+        foreach (var duration in new[] { 1, 2 })
+        {
+            for (var digit = 0; digit < 10; digit++)
+            {
+                _payouts.Payouts[new DigitContract(ContractType.Differs, digit, duration)] = 1.09m;
+                _payouts.Payouts[new DigitContract(ContractType.Matches, digit, duration)] = 9.50m;
+            }
+            _payouts.Payouts[new DigitContract(ContractType.Over, 8, duration)] = 6.50m;
+        }
+    }
+
+    /// <summary><paramref name="digit"/> at <paramref name="chance"/>, the other nine sharing the rest.</summary>
+    private static double[] Favouring(int digit, double chance) =>
+        [.. Enumerable.Range(0, 10).Select(d => d == digit ? chance : (1 - chance) / 9)];
+
+    private FakeDigitModel AModel(double[] probabilities, string symbolCode = "R_100", int duration = 1, string kind = "gru",
+        bool trusted = false)
+    {
+        var model = FakeDigitModel.For(symbolCode, duration, probabilities, kind, trusted);
+        _models.Models.Add(model);
+        return model;
+    }
+
+    private Task RunningModel(Action<StrategyViewModel>? setUp = null) => Running(SevenIsRareWithDouble(), vm =>
+    {
+        vm.Strategy = StrategyKind.Model;
+        setUp?.Invoke(vm);
+    });
+
+    [Fact]
+    public async Task The_Model_Strategy_buys_the_Contract_with_the_highest_expected_profit_from_the_payout_table()
+    {
+        PricedTable();
+        AModel(Favouring(9, 0.3));
+        await RunningModel();
+
+        LiveTick(4);
+
+        // Matches 9: 0.3 × 9.50 − 1 = +1.85; Over 8: 0.3 × 6.50 − 1 = +0.95; Differs 0–8: (1 − 0.7 / 9) × 1.09 − 1 = +0.005
+        Assert.Equal(new ContractOrder("R_100", ContractType.Matches, 9, 1, 1.00m), Assert.Single(Deriv.Orders));
+    }
+
+    [Fact]
+    public async Task A_Contract_the_payout_table_does_not_price_is_never_bought()
+    {
+        PricedTable();
+        _payouts.Payouts.Remove(new DigitContract(ContractType.Matches, 9, 1));
+        AModel(Favouring(9, 0.3));
+        await RunningModel();
+
+        LiveTick(4);
+
+        Assert.Equal(new ContractOrder("R_100", ContractType.Over, 8, 1, 1.00m), Assert.Single(Deriv.Orders));
+    }
+
+    [Fact]
+    public async Task The_model_sees_the_features_of_the_bars_Ticks_up_to_the_new_one()
+    {
+        PricedTable();
+        var model = AModel(Favouring(9, 0.3));
+        await RunningModel();
+
+        LiveTick(4);
+
+        var features = Assert.Single(model.Seen);
+        Assert.Equal(ModelFeatures.Size, features.Count);
+        Assert.Equal(SevenIsRareWithDouble().Length + 1, features[0]);   // held: the history and the new Tick
+        Assert.Equal(4, features[^1]);                                     // the last of the last 100 digits
+    }
+
+    [Theory]
+    [InlineData("6", true)]
+    [InlineData("7", false)]
+    public async Task Nothing_is_bought_below_the_Minimum_Edge(string minimumEdge, bool buys)
+    {
+        PricedTable();
+        AModel(Favouring(0, 0.02));   // best: Differs 0, 0.98 × 1.09 − 1 = +6.82%; Matches 1–9: 0.98 / 9 × 9.50 − 1 = +3.4%
+        await RunningModel(vm => vm.MinimumEdge = minimumEdge);
+
+        LiveTick(4);
+
+        if (buys)
+            Assert.Equal(new ContractOrder("R_100", ContractType.Differs, 0, 1, 1.00m), Assert.Single(Deriv.Orders));
+        else
+            Assert.Empty(Deriv.Orders);
+    }
+
+    [Fact]
+    public async Task The_Minimum_Edge_is_1_percent_unless_changed_from_0_to_50_percent_and_is_remembered()
+    {
+        PricedTable();
+        AModel(Favouring(9, 0.3));
+        await Ready(SevenIsRareWithDouble());
+        Vm.Strategy = StrategyKind.Model;
+        Assert.Equal("1", Vm.MinimumEdge);
+
+        foreach (var wrong in new[] { "50.5", "-1", "" })
+        {
+            Vm.MinimumEdge = wrong;
+            Assert.False(Vm.CanStart);
+            Assert.Contains("Minimum Edge", Vm.ValidationError);
+        }
+        Vm.MinimumEdge = "0";
+        Assert.True(Vm.CanStart, Vm.ValidationError);
+        Vm.MinimumEdge = "2.5";
+        Vm.StartCommand.Execute(null);
+
+        using var next = NewWindow();
+        Assert.Equal(("2.5", StrategyKind.Model), (next.MinimumEdge, next.Strategy));
+    }
+
+    [Fact]
+    public async Task A_model_that_has_not_passed_the_gate_is_refused_on_a_Real_Account()
+    {
+        PricedTable();
+        AModel(Favouring(9, 0.3), trusted: false);
+        await Ready(SevenIsRareWithDouble(), Real);
+
+        Vm.Strategy = StrategyKind.Model;
+
+        Assert.False(Vm.CanStart);
+        Assert.Equal("Demo only: this model has not beaten the Break-even Rate", Vm.ValidationError);
+        Vm.StartCommand.Execute(null);
+        Assert.False(Vm.IsRunning);
+    }
+
+    [Fact]
+    public async Task A_model_that_has_not_passed_the_gate_starts_on_a_Demo_Account()
+    {
+        PricedTable();
+        AModel(Favouring(9, 0.3), trusted: false);
+
+        await RunningModel();
+
+        Assert.Contains("Demo only", Vm.ModelText);
+    }
+
+    [Fact]
+    public async Task A_trusted_model_starts_on_a_Real_Account()
+    {
+        PricedTable();
+        AModel(Favouring(9, 0.3), trusted: true);
+        await Ready(SevenIsRareWithDouble(), Real);
+
+        Vm.Strategy = StrategyKind.Model;
+
+        Assert.True(Vm.CanStart, Vm.ValidationError);
+        Assert.Contains("passed", Vm.ModelText);
+    }
+
+    [Fact]
+    public async Task The_model_is_used_only_for_its_own_Volatility_index_and_Duration()
+    {
+        PricedTable();
+        AModel(Favouring(9, 0.3), "R_100", duration: 1);
+        await Ready(SevenIsRareWithDouble());
+        Vm.Strategy = StrategyKind.Model;
+        Assert.Equal([1], Vm.Durations);   // the Durations its models cover
+        Assert.True(Vm.CanStart, Vm.ValidationError);
+
+        Vm.Duration = 2;
+        Assert.False(Vm.CanStart);
+        Assert.Contains("No model fits R_100 at Duration 2", Vm.ValidationError);
+
+        Vm.Duration = 1;
+        _bar.SelectedSymbol = R50;
+        Assert.False(Vm.CanStart);
+        Assert.Contains("No model fits R_50", Vm.ValidationError);
+        Assert.Empty(Vm.ModelTitles);
+    }
+
+    [Fact]
+    public async Task Without_prices_for_its_Duration_it_cannot_start()
+    {
+        AModel(Favouring(9, 0.3));
+        await Ready(SevenIsRareWithDouble());
+
+        Vm.Strategy = StrategyKind.Model;
+
+        Assert.False(Vm.CanStart);
+        Assert.Contains("payout", Vm.ValidationError);
+    }
+
+    [Fact]
+    public async Task The_chosen_model_is_the_one_that_buys_and_the_choice_is_remembered()
+    {
+        PricedTable();
+        AModel(Favouring(9, 0.3), kind: "frequency");
+        AModel(Favouring(3, 0.3), kind: "gru");
+        AModel(Favouring(5, 0.3), duration: 2, kind: "logistic");   // another Duration: not offered at 1
+        await RunningModel(vm =>
+        {
+            Assert.Equal(["frequency model", "gru model"], vm.ModelTitles);
+            vm.ModelIndex = 1;
+        });
+
+        LiveTick(4);
+
+        Assert.Equal(new ContractOrder("R_100", ContractType.Matches, 3, 1, 1.00m), Assert.Single(Deriv.Orders));
+        using var next = NewWindow();
+        Assert.Equal(1, next.ModelIndex);
+    }
+
+    [Fact]
+    public async Task The_Differs_Matches_toggle_is_hidden_for_the_Model_Strategy()
+    {
+        await Ready(SevenIsRareWithDouble());
+
+        Vm.Strategy = StrategyKind.Model;
+
+        Assert.False(Vm.IsContractTypeChoosable);
+        Assert.True(Vm.IsModelStrategy);
+        Assert.Contains("Model", Vm.StrategyNameList);
+    }
+
+    [Fact]
+    public async Task The_Model_Strategy_buys_one_Contract_at_a_time_waits_the_Waiting_Time_and_stops_at_the_Loss_Limit()
+    {
+        PricedTable();
+        AModel(Favouring(9, 0.3));   // every Tick has an edge: Matches 9
+        await RunningModel(vm =>
+        {
+            vm.WaitingTime = "1";
+            vm.LossLimitEnabled = true;
+            vm.LossLimit = "1.50";
+        });
+
+        LiveTick(4);
+        LiveTick(4);
+        Assert.Single(Deriv.Orders);              // one Contract at a time
+        Deriv.Lose(_time.GetUtcNow());            // −1.00
+
+        Pass(TimeSpan.FromSeconds(59));
+        Assert.Single(Deriv.Orders);              // the Waiting Time of a minute
+        Pass(TimeSpan.FromSeconds(1));
+        Assert.Equal(2, Deriv.Orders.Count);
+        Deriv.Lose(_time.GetUtcNow());            // −2.00
+
+        Assert.False(Vm.IsRunning);
+        Assert.Contains("Loss Limit", Vm.StopReason);
+    }
+
+    [Fact]
+    public async Task Its_Contracts_are_recorded_under_the_Model_Strategy_and_each_buy_logs_its_probability_and_expected_profit()
+    {
+        PricedTable();
+        AModel(Favouring(9, 0.3));
+        await RunningModel();
+
+        LiveTick(4);
+        Deriv.Win(8.50m, _time.GetUtcNow());
+
+        Assert.Equal(StrategyKind.Model, Assert.Single(_recorder.Records).Strategy);
+        Assert.Equal("Model", Assert.Single(Vm.Contracts).StrategyText);
+        Assert.Contains(_log.Lines, line => line.Contains("Matches 9") && line.Contains("probability 30.0%")
+                                            && line.Contains("expected profit +185.0%"));
+    }
+
+    [Fact]
+    public async Task Closing_the_window_frees_its_models()
+    {
+        var model = AModel(Favouring(9, 0.3));
+        await Ready(SevenIsRareWithDouble());
+        _ = Vm.ModelTitles;
+
+        Vm.Dispose();
+
+        Assert.True(model.IsDisposed);
     }
 }

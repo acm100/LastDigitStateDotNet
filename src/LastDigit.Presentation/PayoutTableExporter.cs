@@ -32,19 +32,9 @@ public sealed partial class PayoutTableExporter : ObservableObject, IDisposable
         _trade.PropertyChanged += OnTradeChanged;
     }
 
-    /// <summary>
-    /// Every digit Contract Deriv offers, for Durations 1 and 2: Differs and Matches on 0–9, Over on 0–8 and Under on
-    /// 1–9 (Over 9 and Under 0 can never win, so Deriv refuses them).
-    /// </summary>
-    public static IReadOnlyList<(ContractType Type, int Digit, int Duration)> Contracts { get; } =
-    [
-        .. from duration in new[] { 1, 2 }
-           from contract in Enumerable.Range(0, 10).Select(d => (ContractType.Differs, d))
-               .Concat(Enumerable.Range(0, 10).Select(d => (ContractType.Matches, d)))
-               .Concat(Enumerable.Range(0, 9).Select(d => (ContractType.Over, d)))
-               .Concat(Enumerable.Range(1, 9).Select(d => (ContractType.Under, d)))
-           select (contract.Item1, contract.d, duration),
-    ];
+    /// <summary>Every digit Contract Deriv offers, for Durations 1 and 2 (<see cref="DigitContract.Offered"/>).</summary>
+    public static IReadOnlyList<DigitContract> Contracts { get; } =
+        [.. DigitContract.ModelDurations.SelectMany(DigitContract.Offered)];
 
     /// <summary>The digit study's folder beside the logs and trades, where the export goes.</summary>
     public static string DefaultFolder() =>
