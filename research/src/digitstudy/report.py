@@ -13,7 +13,8 @@ from datetime import date
 from decimal import Decimal
 from pathlib import Path
 
-from digitstudy.backtest import BAR_WAITING_SECONDS, BUYS, SETTINGS, Setting, decisions, purchases_by_period
+from digitstudy.backtest import (BAR_WAITING_SECONDS, RULES, SETTINGS, Setting, Wanted, decisions,
+                                purchases_by_period)
 from digitstudy.collector import DayStore, Summary, Tick, read_collected, utc_text
 from digitstudy.gate import (CHANCE, MINIMUM_CONTRACTS, MINIMUM_EDGE, SIGNIFICANCE, GateResult, best_contract, gate,
                              judge_contracts)
@@ -105,40 +106,39 @@ def contracts_text(contracts: set[Contract]) -> str:
     return ", ".join(parts)
 
 
+def _judge_setting(data: StudyData, setting: Setting, wanted: list[Wanted | None], duration: int,
+                   times: list[int], settled: list[int | None]) -> Judged:
+    """One setting at one Duration: as the bar runs it (shortest Waiting Time) and, for reference, without the
+    Waiting Time; not judged while any Contract it buys has no payout."""
+    name = f"{setting.strategy} Strategy"
+    label = f"{setting}, Waiting Time {BAR_WAITING_SECONDS // 60} minute"
+    buys = RULES[setting.strategy].buys
+    runs = [[[(wanted[i].for_duration(duration), settled[i]) for i in bought]  # type: ignore[union-attr]
+             for bought in purchases_by_period(wanted, times, data.test_period_bounds, duration, waiting)]
+            for waiting in (BAR_WAITING_SECONDS, 0)]
+    payouts = data.payouts(duration)
+    unpriced = {contract for run in runs for period in run for contract, _ in period} - set(payouts)
+    if unpriced:
+        return Judged(name, duration, label, buys, None, f"no payout yet for {contracts_text(unpriced)}")
+    bar_run, rule_alone = (GateResult(tuple(judge_contracts(((c, d) for c, d in period if d is not None), payouts)
+                                            for period in run)) for run in runs)
+    return Judged(name, duration, label, buys, bar_run, reference=rule_alone,
+                  reference_label="without the Waiting Time (still one Contract at a time): the rule alone")
+
+
 def backtests(data: StudyData) -> list[Judged]:
     """
     The Double, Digit Drought and Over/Under Strategies replayed over the test periods (the Ticks before them fill the
-    Tick Window), for Durations 1 and 2: as the bar runs them, with the shortest Waiting Time, and for reference
-    without it.
+    Tick Window), for Durations 1 and 2.
     """
     ticks = data.ticks
     digits = [tick.last_digit for tick in ticks]
     times = [tick.quote_time for tick in ticks]
-    bounds = data.test_period_bounds
     settled = {duration: outcomes(ticks, duration, data.spacing) for duration in DURATIONS}
     judged = []
     for setting in SETTINGS:
-        wanted = decisions(setting, digits, start=bounds[0].start)
-        for duration in DURATIONS:
-            name, label = f"{setting.strategy} Strategy", f"{setting}, Waiting Time {BAR_WAITING_SECONDS // 60} minute"
-            results = []
-            for waiting in (BAR_WAITING_SECONDS, 0):
-                periods = [[(Contract(wanted[i][0], wanted[i][1], duration), settled[duration][i])  # type: ignore[index]
-                            for i in bought]
-                           for bought in purchases_by_period(wanted, times, bounds, duration, waiting)]
-                results.append(periods)
-            unpriced = {c for periods in results for period in periods for c, _ in period} - set(data.payouts(duration))
-            if unpriced:
-                judged.append(Judged(name, duration, label, BUYS[setting.strategy], None,
-                                     f"no payout yet for {contracts_text(unpriced)}"))
-                continue
-            payouts = data.payouts(duration)
-            judged_periods = [GateResult(tuple(judge_contracts(((c, d) for c, d in period if d is not None), payouts)
-                                               for period in periods)) for periods in results]
-            judged.append(Judged(name, duration, label, BUYS[setting.strategy], judged_periods[0],
-                                 reference=judged_periods[1],
-                                 reference_label="without the Waiting Time (still one Contract at a time): the rule "
-                                                 "alone"))
+        wanted = decisions(setting, digits, start=data.test_period_bounds[0].start)
+        judged += [_judge_setting(data, setting, wanted, duration, times, settled[duration]) for duration in DURATIONS]
     return judged
 
 
@@ -239,18 +239,23 @@ def _verdict_lines(judged: list[Judged], table: PayoutTable) -> list[str]:
     return lines
 
 
-INTRODUCTION = (
-    "Each model and **Strategy** below is judged on three test periods it never saw. The chance baseline gives every "
-    "digit 10%: it is the yardstick every model must beat. For each test **Tick** it \"buys\" the **Contract** with "
-    "the best expected profit if that clears the **Minimum Edge**. The Double, Digit Drought and Over/Under "
-    "**Strategies** are replayed with the bar's rules: its Tick Window of 1000 **Ticks**, one **Contract** at a time and "
-    f"the **Waiting Time**, at its shortest ({BAR_WAITING_SECONDS // 60} minute). Even so, a test period of about four "
-    "days holds at most about 5,700 of their **Contracts**, below the gate's 10,000: as the bar runs them, the "
-    "**Strategies** can't pass. The reference without the **Waiting Time** judges each rule itself.")
+def _introduction(data: StudyData) -> str:
+    shortest = min(period[-1].quote_time - period[0].quote_time for period in data.parts.tests)
+    most = shortest // BAR_WAITING_SECONDS
+    return (
+        "Each model and **Strategy** below is judged on three test periods it never saw. The chance baseline gives "
+        "every digit 10%: it is the yardstick every model must beat. For each test **Tick** it \"buys\" the "
+        "**Contract** with the best expected profit if that clears the **Minimum Edge**. The Double, Digit Drought and "
+        "Over/Under **Strategies** are replayed with the bar's rules: its **Tick Window** of 1000 **Ticks**, one "
+        f"**Contract** at a time and the **Waiting Time**, at its shortest ({BAR_WAITING_SECONDS // 60} minute). "
+        f"Even so, a test period holds at most about {most:,} of their **Contracts**"
+        + (f", below the gate's {MINIMUM_CONTRACTS:,}: as the bar runs them, the **Strategies** can't pass"
+           if most < MINIMUM_CONTRACTS else "")
+        + ". The reference without the **Waiting Time** judges each rule itself.")
 
 
 def render(data: StudyData, judged: list[Judged], *, title: str, today: date) -> str:
-    lines = [f"# {title}", "", f"Written {today.isoformat()} by `digitstudy report`. {INTRODUCTION}", "",
+    lines = [f"# {title}", "", f"Written {today.isoformat()} by `digitstudy report`. {_introduction(data)}", "",
              *_data_lines(data), "", *_payout_lines(data), "",
              "## Results", "",
              f"The gate: in each of the three test periods at least {MINIMUM_CONTRACTS:,} simulated Contracts, a win "

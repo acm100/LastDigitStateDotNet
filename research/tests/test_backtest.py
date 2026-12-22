@@ -22,7 +22,7 @@ def bought(setting, history, live, *, duration=1, waiting_seconds=300):
 
 # ---- the Double Strategy ---------------------------------------------------------------------------------------------
 
-def test_the_first_live_tick_ending_in_the_Least_Frequent_Digit_buys_a_Differs_Contract_on_it():
+def test_the_first_live_Tick_ending_in_the_Least_Frequent_Digit_buys_a_Differs_Contract_on_it():
     assert bought(Setting(DOUBLE), SEVEN_IS_RARE_WITH_DOUBLE, [3, 7]) == [(1, ("Differs", 7))]
 
 
@@ -52,7 +52,7 @@ def test_the_digit_must_have_been_absent_for_the_Minimum_Absence(minimum_absence
     assert len(bought(Setting(DOUBLE, minimum_absence=minimum_absence), history, [7])) == (1 if buys else 0)
 
 
-def test_the_triggering_tick_is_not_counted_in_the_frequencies_it_is_tested_against():
+def test_the_triggering_Tick_is_not_counted_in_the_frequencies_it_is_tested_against():
     without_one_and_three = [0, 2, 4, 5, 6, 7, 8, 9]
     history = without_one_and_three * 21 + [1] * 21 + [3, 0] * 18 + [3, 3] + without_one_and_three
 
@@ -61,11 +61,11 @@ def test_the_triggering_tick_is_not_counted_in_the_frequencies_it_is_tested_agai
 
 # ---- the Digit Drought Strategy --------------------------------------------------------------------------------------
 
-def test_the_Digit_Drought_Strategy_buys_the_Least_Frequent_Digit_on_any_live_tick():
+def test_the_Digit_Drought_Strategy_buys_the_Least_Frequent_Digit_on_any_live_Tick():
     assert bought(Setting(DROUGHT, average_period=3), SEVEN_IS_ABSENT_THEN_STEPS, [4]) == [(0, ("Differs", 7))]
 
 
-def test_the_Digit_Drought_Strategy_skips_a_tick_where_the_digit_is_a_Jump_Landing():
+def test_the_Digit_Drought_Strategy_skips_a_Tick_where_the_digit_is_a_Jump_Landing():
     assert bought(Setting(DROUGHT, average_period=3), SEVEN_IS_ABSENT_THEN_STEPS, [6, 5]) == [(1, ("Differs", 7))]
 
 
