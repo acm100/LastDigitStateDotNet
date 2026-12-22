@@ -13,10 +13,12 @@ from datetime import date
 from decimal import Decimal
 from pathlib import Path
 
-from digitstudy.collector import DayStore, Summary, read_collected, utc_text
-from digitstudy.gate import (CHANCE, MINIMUM_CONTRACTS, MINIMUM_EDGE, SIGNIFICANCE, GateResult, best_contract, gate)
+from digitstudy.backtest import BAR_WAITING_SECONDS, BUYS, SETTINGS, Setting, decisions, purchases_by_period
+from digitstudy.collector import DayStore, Summary, Tick, read_collected, utc_text
+from digitstudy.gate import (CHANCE, MINIMUM_CONTRACTS, MINIMUM_EDGE, SIGNIFICANCE, GateResult, best_contract, gate,
+                             judge_contracts)
 from digitstudy.payouts import DURATIONS, KINDS, Contract, PayoutTable, Source, read_table, table_path
-from digitstudy.split import Split, split, usual_spacing
+from digitstudy.split import Split, outcomes, split, usual_spacing
 
 REPORTS = Path(__file__).resolve().parents[2] / "reports"
 
@@ -32,6 +34,19 @@ class StudyData:
 
     def payouts(self, duration: int) -> dict[Contract, Decimal]:
         return {c: payout for c, (payout, _) in self.table.payouts.items() if c.duration == duration}
+
+    @property
+    def ticks(self) -> list[Tick]:
+        return self.parts.training + [tick for period in self.parts.tests for tick in period]
+
+    @property
+    def test_period_bounds(self) -> list[range]:
+        """Each test period as a range of positions in `ticks`."""
+        bounds, start = [], len(self.parts.training)
+        for period in self.parts.tests:
+            bounds.append(range(start, start + len(period)))
+            start += len(period)
+        return bounds
 
 
 def load_study(root: Path, symbol: str) -> StudyData:
@@ -74,6 +89,56 @@ def chance_baseline(data: StudyData) -> list[Judged]:
             gate(predictions=predictions, outcomes=settled, payouts=payouts, minimum_edge=MINIMUM_EDGE),
             reference=gate(predictions=predictions, outcomes=settled, payouts=payouts, minimum_edge=-math.inf),
             reference_label="without the Minimum Edge, buying the best Contract on every Tick"))
+    return judged
+
+
+def contracts_text(contracts: set[Contract]) -> str:
+    """E.g. "Differs 0–9, Over 2": each contract type's digits, a full run as a range."""
+    parts = []
+    for kind in KINDS:
+        digits = sorted(c.digit for c in contracts if c.kind == kind)
+        if not digits:
+            continue
+        consecutive = digits == list(range(digits[0], digits[-1] + 1))
+        parts.append(f"{kind} {digits[0]}–{digits[-1]}" if consecutive and len(digits) > 2
+                     else ", ".join(f"{kind} {d}" for d in digits))
+    return ", ".join(parts)
+
+
+def backtests(data: StudyData) -> list[Judged]:
+    """
+    The Double, Digit Drought and Over/Under Strategies replayed over the test periods (the Ticks before them fill the
+    Tick Window), for Durations 1 and 2: as the bar runs them, with the shortest Waiting Time, and for reference
+    without it.
+    """
+    ticks = data.ticks
+    digits = [tick.last_digit for tick in ticks]
+    times = [tick.quote_time for tick in ticks]
+    bounds = data.test_period_bounds
+    settled = {duration: outcomes(ticks, duration, data.spacing) for duration in DURATIONS}
+    judged = []
+    for setting in SETTINGS:
+        wanted = decisions(setting, digits, start=bounds[0].start)
+        for duration in DURATIONS:
+            name, label = f"{setting.strategy} Strategy", f"{setting}, Waiting Time {BAR_WAITING_SECONDS // 60} minute"
+            results = []
+            for waiting in (BAR_WAITING_SECONDS, 0):
+                periods = [[(Contract(wanted[i][0], wanted[i][1], duration), settled[duration][i])  # type: ignore[index]
+                            for i in bought]
+                           for bought in purchases_by_period(wanted, times, bounds, duration, waiting)]
+                results.append(periods)
+            unpriced = {c for periods in results for period in periods for c, _ in period} - set(data.payouts(duration))
+            if unpriced:
+                judged.append(Judged(name, duration, label, BUYS[setting.strategy], None,
+                                     f"no payout yet for {contracts_text(unpriced)}"))
+                continue
+            payouts = data.payouts(duration)
+            judged_periods = [GateResult(tuple(judge_contracts(((c, d) for c, d in period if d is not None), payouts)
+                                               for period in periods)) for periods in results]
+            judged.append(Judged(name, duration, label, BUYS[setting.strategy], judged_periods[0],
+                                 reference=judged_periods[1],
+                                 reference_label="without the Waiting Time (still one Contract at a time): the rule "
+                                                 "alone"))
     return judged
 
 
@@ -160,17 +225,32 @@ def _verdict_lines(judged: list[Judged], table: PayoutTable) -> list[str]:
         priced = sorted({f"{c.kind} at Duration {c.duration}" for c in table.payouts})
         lines.append(f"**Verdict: no edge found.** None of the {len(tried)} judged beat its **Break-even Rate** in "
                      f"all three test periods. Judged on the priced Contracts only: {', '.join(priced) or 'none'}.")
+    relaxed = [j for j in tried if j.reference is not None and j.reference.passed]
+    if any(j.reference is not None for j in tried):
+        lines += ["", "For reference only, with a rule relaxed (see each section), "
+                      + ("these passed: " + "; ".join(j.title for j in relaxed) + "." if relaxed
+                         else "none passed either.")]
     not_judged = [j for j in judged if j.result is None]
     if not_judged:
-        lines += ["", "**Not judged:** " + "; ".join(f"{j.title} ({j.not_judged})" for j in not_judged) + "."]
+        lines += ["", "**Not judged:**", "", *(f"- {j.title}: {j.not_judged}." for j in not_judged)]
     if table.missing:
         lines += ["", f"{len(table.missing)} Contracts have no payout. Run **Export payout table (Demo)** in the bar, "
                       "then `digitstudy payouts`, to price them."]
     return lines
 
 
-def render(data: StudyData, judged: list[Judged], *, title: str, introduction: str, today: date) -> str:
-    lines = [f"# {title}", "", f"Written {today.isoformat()} by `digitstudy report`. {introduction}", "",
+INTRODUCTION = (
+    "Each model and **Strategy** below is judged on three test periods it never saw. The chance baseline gives every "
+    "digit 10%: it is the yardstick every model must beat. For each test **Tick** it \"buys\" the **Contract** with "
+    "the best expected profit if that clears the **Minimum Edge**. The Double, Digit Drought and Over/Under "
+    "**Strategies** are replayed with the bar's rules: its Tick Window of 1000 **Ticks**, one **Contract** at a time and "
+    f"the **Waiting Time**, at its shortest ({BAR_WAITING_SECONDS // 60} minute). Even so, a test period of about four "
+    "days holds at most about 5,700 of their **Contracts**, below the gate's 10,000: as the bar runs them, the "
+    "**Strategies** can't pass. The reference without the **Waiting Time** judges each rule itself.")
+
+
+def render(data: StudyData, judged: list[Judged], *, title: str, today: date) -> str:
+    lines = [f"# {title}", "", f"Written {today.isoformat()} by `digitstudy report`. {INTRODUCTION}", "",
              *_data_lines(data), "", *_payout_lines(data), "",
              "## Results", "",
              f"The gate: in each of the three test periods at least {MINIMUM_CONTRACTS:,} simulated Contracts, a win "
@@ -181,14 +261,11 @@ def render(data: StudyData, judged: list[Judged], *, title: str, introduction: s
     return "\n".join(lines + _verdict_lines(judged, data.table)) + "\n"
 
 
-def chance_baseline_report(*, root: Path, symbol: str, reports: Path = REPORTS, today: date) -> Path:
-    """Runs the chance baseline through the gate for Durations 1 and 2 and writes the report; returns its path."""
+def study_report(*, root: Path, symbol: str, reports: Path = REPORTS, today: date) -> Path:
+    """Runs the chance baseline and the backtests through the gate and writes the report; returns its path."""
     data = load_study(root, symbol)
-    text = render(data, chance_baseline(data), title=f"The chance baseline on {symbol}", today=today,
-                  introduction="The chance baseline gives every digit 10%: it is the yardstick every model in the "
-                               "ladder must beat. For each test **Tick** it \"buys\" the **Contract** with the best "
-                               "expected profit if that clears the **Minimum Edge**, and the gate judges the result.")
+    text = render(data, chance_baseline(data) + backtests(data), title=f"The digit study on {symbol}", today=today)
     reports.mkdir(parents=True, exist_ok=True)
-    path = reports / f"{today.isoformat()}-chance-baseline-{symbol}.md"
+    path = reports / f"{today.isoformat()}-study-{symbol}.md"
     path.write_text(text, encoding="utf-8")
     return path
