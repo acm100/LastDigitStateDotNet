@@ -99,9 +99,9 @@ public sealed class CsvContractRecorderTests : IDisposable
     }
 
     [Theory]
-    [InlineData(ContractType.Over, 2, ",Over,2,", "Over 2 · 1t")]
-    [InlineData(ContractType.Under, 7, ",Under,7,", "Under 7 · 1t")]
-    public void Over_and_Under_Contracts_are_recorded_with_their_barrier(ContractType type, int digit, string csv, string shown)
+    [InlineData(ContractType.Over, 2, ",Over,2,")]
+    [InlineData(ContractType.Under, 7, ",Under,7,")]
+    public void Over_and_Under_Contracts_are_recorded_with_their_predicted_digit(ContractType type, int digit, string csv)
     {
         var record = Won(Noon) with { Type = type, Digit = digit };
 
@@ -110,6 +110,5 @@ public sealed class CsvContractRecorderTests : IDisposable
         var lines = File.ReadAllLines(_recorder.FileFor(Noon));
         Assert.Equal(CsvContractRecorder.Header, lines[0]);
         Assert.Contains(csv, lines[1]);
-        Assert.Equal(shown, record.ContractText);
     }
 }

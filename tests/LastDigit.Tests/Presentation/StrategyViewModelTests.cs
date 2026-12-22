@@ -723,6 +723,7 @@ public sealed class StrategyViewModelTests : IAsyncDisposable
 
         var record = Assert.Single(_recorder.Records);
         Assert.Equal((StrategyKind.OverUnder, ContractType.Over, 2), (record.Strategy, record.Type, record.Digit));
+        Assert.Equal("Over 2 · 1t", Assert.Single(Vm.Contracts).ContractText);
         using var next = NewWindow();
         Assert.Equal(StrategyKind.OverUnder, next.Strategy);
     }

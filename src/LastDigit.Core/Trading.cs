@@ -72,9 +72,9 @@ public enum ContractType
 {
     Differs,
     Matches,
-    /// <summary>Wins when the last digit is above the predicted digit (the barrier).</summary>
+    /// <summary>Wins when the Last Digit is above the predicted digit.</summary>
     Over,
-    /// <summary>Wins when the last digit is below the predicted digit (the barrier).</summary>
+    /// <summary>Wins when the Last Digit is below the predicted digit.</summary>
     Under,
 }
 

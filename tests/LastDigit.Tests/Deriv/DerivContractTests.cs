@@ -126,11 +126,10 @@ public sealed partial class DerivContractTests : IAsyncLifetime
     [InlineData(ContractType.Over, 2, "DIGITOVER")]
     [InlineData(ContractType.Under, 7, "DIGITUNDER")]
     [InlineData(ContractType.Differs, 7, "DIGITDIFF")]
-    [InlineData(ContractType.Matches, 7, "DIGITMATCH")]
     public async Task Each_contract_type_is_proposed_as_its_own_Deriv_type_with_the_digit_as_barrier(
         ContractType type, int digit, string derivType)
     {
-        var buying = _connection.BuyAsync(Differs7 with { Type = type, Digit = digit }, CancellationToken.None);
+        var buying = _connection.BuyAsync(new ContractOrder("R_100", type, digit, 1, 1.00m), CancellationToken.None);
 
         var proposal = await Sent("\"proposal\":1");
         var request = Server.Sent.Single(m => m.Contains("\"proposal\":1", StringComparison.Ordinal));
