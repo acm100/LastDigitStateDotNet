@@ -631,4 +631,99 @@ public sealed class StrategyViewModelTests : IAsyncDisposable
 
         Assert.Equal(StrategyKind.Double, Vm.Strategy);
     }
+
+    // ---- Over/Under Strategy ------------------------------------------------------------------
+
+    /// <summary>Every digit of 3–9 twenty times, then 0, 1 and 2 ten times each: 0–2 are the three rarest.</summary>
+    private static int[] LowDigitsAreRarest() =>
+        [.. Enumerable.Repeat(new[] { 3, 4, 5, 6, 7, 8, 9 }, 20).SelectMany(d => d), .. Enumerable.Repeat(new[] { 0, 1, 2 }, 10).SelectMany(d => d)];
+
+    private Task RunningOverUnder(int[] history, Action<StrategyViewModel>? setUp = null) => Running(history, vm =>
+    {
+        vm.Strategy = StrategyKind.OverUnder;
+        setUp?.Invoke(vm);
+    });
+
+    [Fact]
+    public async Task The_Over_Under_Strategy_buys_Over_2_when_0_1_and_2_are_the_rarest_digits()
+    {
+        await RunningOverUnder(LowDigitsAreRarest());
+
+        LiveTick(5);   // any digit: the tick's own digit doesn't matter
+
+        Assert.Equal(new ContractOrder("R_100", ContractType.Over, 2, 1, 1.00m), Assert.Single(Deriv.Orders));
+    }
+
+    [Fact]
+    public async Task The_Over_Under_Strategy_buys_Under_7_when_7_8_and_9_are_the_rarest_digits()
+    {
+        int[] highDigitsAreRarest =
+        [
+            .. Enumerable.Repeat(new[] { 0, 1, 2, 3, 4, 5, 6 }, 20).SelectMany(d => d),
+            .. Enumerable.Repeat(new[] { 7, 8, 9 }, 10).SelectMany(d => d),
+        ];
+        await RunningOverUnder(highDigitsAreRarest);
+
+        LiveTick(3);
+
+        Assert.Equal(new ContractOrder("R_100", ContractType.Under, 7, 1, 1.00m), Assert.Single(Deriv.Orders));
+    }
+
+    [Fact]
+    public async Task A_tie_with_a_digit_outside_the_three_buys_nothing()
+    {
+        // 0, 1, 2 and 5 all ten times: 2 is not rarer than 5.
+        int[] tied =
+        [
+            .. Enumerable.Repeat(new[] { 3, 4, 6, 7, 8, 9 }, 20).SelectMany(d => d),
+            .. Enumerable.Repeat(new[] { 0, 1, 2, 5 }, 10).SelectMany(d => d),
+        ];
+        await RunningOverUnder(tied);
+
+        LiveTick(4);
+
+        Assert.Empty(Deriv.Orders);
+    }
+
+    [Fact]
+    public async Task The_Over_Under_Strategy_waits_the_Waiting_Time_like_the_others()
+    {
+        await RunningOverUnder(LowDigitsAreRarest(), vm => vm.WaitingTime = "1");
+
+        LiveTick(5);
+        Deriv.Win(0.36m, _time.GetUtcNow());
+        LiveTick(5);
+        Assert.Single(Deriv.Orders);
+
+        _time.Advance(TimeSpan.FromSeconds(30));
+        LiveTick(5);
+        _time.Advance(TimeSpan.FromSeconds(30));
+        LiveTick(5);
+        Assert.Equal(2, Deriv.Orders.Count);
+    }
+
+    [Fact]
+    public async Task The_Differs_Matches_toggle_is_only_offered_to_the_Strategies_that_use_it()
+    {
+        await Ready(LowDigitsAreRarest());
+
+        Assert.True(Vm.IsContractTypeChoosable);
+        Vm.Strategy = StrategyKind.OverUnder;
+        Assert.False(Vm.IsContractTypeChoosable);
+        Assert.Contains("Over/Under", Vm.StrategyNameList);
+    }
+
+    [Fact]
+    public async Task Over_Under_Contracts_are_recorded_under_the_Over_Under_Strategy_and_the_choice_is_remembered()
+    {
+        await RunningOverUnder(LowDigitsAreRarest());
+
+        LiveTick(5);
+        Deriv.Win(0.36m, _time.GetUtcNow());
+
+        var record = Assert.Single(_recorder.Records);
+        Assert.Equal((StrategyKind.OverUnder, ContractType.Over, 2), (record.Strategy, record.Type, record.Digit));
+        using var next = NewWindow();
+        Assert.Equal(StrategyKind.OverUnder, next.Strategy);
+    }
 }

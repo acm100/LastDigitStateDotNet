@@ -26,7 +26,7 @@ public sealed record ContractRecord(
     /// <summary>Local time it was bought, e.g. "14:03:27".</summary>
     public string TimeText => BoughtAt.ToLocalTime().ToString("HH:mm:ss", CultureInfo.InvariantCulture);
 
-    /// <summary>"Double" or "Digit Drought".</summary>
+    /// <summary>"Double", "Digit Drought" or "Over/Under".</summary>
     public string StrategyText => StrategyNames.Of(Strategy);
 
     /// <summary>"Differs 7 · 1t".</summary>
@@ -50,6 +50,7 @@ public static class StrategyNames
     public static string Of(StrategyKind kind) => kind switch
     {
         StrategyKind.DigitDrought => "Digit Drought",
+        StrategyKind.OverUnder => "Over/Under",
         _ => "Double",
     };
 }

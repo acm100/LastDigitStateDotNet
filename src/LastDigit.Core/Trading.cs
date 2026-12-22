@@ -64,6 +64,7 @@ public enum StrategyKind
 {
     Double,
     DigitDrought,
+    OverUnder,
 }
 
 /// <summary>Whether a Contract wins when the last digit differs from, or matches, the predicted digit.</summary>

@@ -62,12 +62,12 @@
             <Label Text="Strategy" />
             <HorizontalStackLayout Grid.Column="1" Spacing="8">
                 <Picker WidthRequest="160" ItemsSource="{Binding StrategyNameList}" SelectedIndex="{Binding StrategyIndex}" />
-                <Label Text="both buy the least frequent digit"
+                <Label Text="{Binding StrategyHint}"
                        TextColor="{x:Static ui:Palette.Muted}" VerticalOptions="Center" />
             </HorizontalStackLayout>
 
-            <Label Grid.Row="1" Text="Contract" />
-            <HorizontalStackLayout Grid.Row="1" Grid.Column="1" Spacing="0">
+            <Label Grid.Row="1" Text="Contract" IsVisible="{Binding IsContractTypeChoosable}" />
+            <HorizontalStackLayout Grid.Row="1" Grid.Column="1" Spacing="0" IsVisible="{Binding IsContractTypeChoosable}">
                 <Button Text="Differs" CornerRadius="0" Command="{Binding ChooseDiffersCommand}"
                         BackgroundColor="{x:Static ui:Palette.Accent}" TextColor="{x:Static ui:Palette.Background}">
                     <Button.Triggers>
