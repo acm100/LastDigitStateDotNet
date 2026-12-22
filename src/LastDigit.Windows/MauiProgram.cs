@@ -11,6 +11,8 @@ public static class MauiProgram
 {
     public static MauiApp CreateMauiApp()
     {
+        BackgroundPower.KeepFullSpeed();   // keep the feed and the Strategy at full pace behind other windows
+
         var builder = MauiApp.CreateBuilder();
         builder.UseMauiApp<App>();
 

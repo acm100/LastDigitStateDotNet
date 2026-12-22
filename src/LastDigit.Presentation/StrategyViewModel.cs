@@ -23,19 +23,23 @@ public enum WaitingUnit
 /// <item>Digit Drought: any Tick buys on the Least Frequent Digit over the newest Timeline Length Ticks, unless that
 /// digit is a Jump Landing at the Strategy's own Average Period.</item>
 /// </list>
-/// Both buy a Contract of the chosen type (Differs or Matches). It stops
-/// on Stop, when Trade Mode goes off, the Symbol changes, the feed is not live, the Loss Limit is reached, or the window
-/// closes. One instance per open window; <see cref="Dispose"/> it when the window closes. UI thread only.
+/// Both buy a Contract of the chosen type (Differs or Matches). While the feed is not live it pauses (buys nothing) and
+/// goes on when ticks return. It stops on Stop, when Trade Mode goes off, the Symbol changes, the feed stays not live for
+/// over <see cref="NotLiveGrace"/>, the Loss Limit is reached, or the window closes. One instance per open window; <see cref="Dispose"/> it when the window closes. UI thread only.
 /// </summary>
 public sealed partial class StrategyViewModel : ObservableObject, IDisposable
 {
     private static readonly TimeSpan MinWaitingTime = TimeSpan.FromMinutes(1);
     private static readonly TimeSpan MaxWaitingTime = TimeSpan.FromHours(24);
 
+    /// <summary>How long the feed may stay not live (a quiet spell, a reconnect) before the Strategy Run stops.</summary>
+    public static readonly TimeSpan NotLiveGrace = TimeSpan.FromMinutes(1);
+
     private readonly BarViewModel _bar;
     private readonly IContractRecorder _recorder;
     private readonly ISettingsStore _settings;
     private readonly IFolderOpener _folders;
+    private readonly IUiDispatcher _ui;
     private readonly TimeProvider _time;
     private readonly ILogger<StrategyViewModel> _logger;
 
@@ -48,6 +52,7 @@ public sealed partial class StrategyViewModel : ObservableObject, IDisposable
     private bool _disposed;
     private string _runSymbol = "";           // the Symbol the Strategy Run started on
     private StrategyKind _strategy;
+    private ITimer? _notLiveTimer;            // running while paused: stops the run when the grace runs out
 
     public StrategyViewModel(
         BarViewModel bar,
@@ -55,6 +60,7 @@ public sealed partial class StrategyViewModel : ObservableObject, IDisposable
         IContractRecorder recorder,
         ISettingsStore settings,
         IFolderOpener folders,
+        IUiDispatcher ui,
         TimeProvider time,
         ILogger<StrategyViewModel> logger)
     {
@@ -63,6 +69,7 @@ public sealed partial class StrategyViewModel : ObservableObject, IDisposable
         _recorder = recorder;
         _settings = settings;
         _folders = folders;
+        _ui = ui;
         _time = time;
         _logger = logger;
         RestoreSettings();
@@ -316,8 +323,7 @@ public sealed partial class StrategyViewModel : ObservableObject, IDisposable
                 StopRun("The Volatility index was switched.");
                 break;
             case nameof(BarViewModel.Status):
-                if (_bar.Status != FeedStatus.Live)
-                    StopRun(NotLiveReason());
+                OnFeedStatus();
                 OnPropertyChanged(nameof(CanStart));
                 break;
         }
@@ -328,11 +334,9 @@ public sealed partial class StrategyViewModel : ObservableObject, IDisposable
     {
         if (kind != TimelineChangeKind.Appended || !IsRunning)
             return;
-        if (_bar.Status != FeedStatus.Live)
-        {
-            StopRun(NotLiveReason());
+        OnFeedStatus();
+        if (!IsRunning || _bar.Status != FeedStatus.Live)
             return;
-        }
         UpdateState();
         if (Trade.HasOpenContract || !Trade.IsOn || _nextAllowedAt is { } at && _time.GetUtcNow() < at)
             return;
@@ -489,15 +493,53 @@ public sealed partial class StrategyViewModel : ObservableObject, IDisposable
 
     // ---- helpers ----------------------------------------------------------------------------
 
-    /// <summary>A symbol switch makes the feed wait for the new history before the bar announces the new symbol.</summary>
-    private string NotLiveReason() => _bar.SelectedSymbol.Code != _runSymbol
-        ? "The Volatility index was switched."
-        : "The feed is not live.";
+    /// <summary>
+    /// Pauses while the feed is not live and resumes when it is again; a symbol switch (the feed waits for the new
+    /// history before the bar announces the new symbol) stops at once, and so does a pause longer than the grace.
+    /// </summary>
+    private void OnFeedStatus()
+    {
+        if (!IsRunning)
+            return;
+        if (_bar.SelectedSymbol.Code != _runSymbol)
+        {
+            StopRun("The Volatility index was switched.");
+            return;
+        }
+        if (_bar.Status == FeedStatus.Live)
+        {
+            if (_notLiveTimer is not null)
+            {
+                EndPause();
+                Log.Resumed(_logger);
+            }
+        }
+        else if (_notLiveTimer is null)
+        {
+            _notLiveTimer = _time.CreateTimer(_ => _ui.Post(OnNotLiveTooLong), null, NotLiveGrace, Timeout.InfiniteTimeSpan);
+            Log.Paused(_logger);
+        }
+        UpdateState();
+    }
+
+    private void OnNotLiveTooLong()
+    {
+        if (_notLiveTimer is null || !IsRunning || _bar.Status == FeedStatus.Live)
+            return;
+        StopRun($"The feed was not live for over {NotLiveGrace.TotalMinutes:0} minute.");
+    }
+
+    private void EndPause()
+    {
+        _notLiveTimer?.Dispose();
+        _notLiveTimer = null;
+    }
 
     private void StopRun(string reason)
     {
         if (!IsRunning)
             return;
+        EndPause();
         IsRunning = false;
         StopReason = reason;
         UpdateState();
@@ -515,6 +557,11 @@ public sealed partial class StrategyViewModel : ObservableObject, IDisposable
         if (Trade.HasOpenContract)
         {
             StateText = "Contract open";
+            return;
+        }
+        if (_bar.Status != FeedStatus.Live)
+        {
+            StateText = "Paused · waiting for the feed to be live";
             return;
         }
         var now = _time.GetUtcNow();
@@ -618,6 +665,12 @@ public sealed partial class StrategyViewModel : ObservableObject, IDisposable
 
         [LoggerMessage(Level = LogLevel.Error, Message = "Recording a Contract failed")]
         public static partial void RecordFailed(ILogger logger, Exception exception);
+
+        [LoggerMessage(Level = LogLevel.Information, Message = "Strategy paused: the feed is not live")]
+        public static partial void Paused(ILogger logger);
+
+        [LoggerMessage(Level = LogLevel.Information, Message = "Strategy resumed: the feed is live again")]
+        public static partial void Resumed(ILogger logger);
 
         [LoggerMessage(Level = LogLevel.Information, Message = "Strategy stopped: {Reason}")]
         public static partial void Stopped(ILogger logger, string reason);

@@ -35,8 +35,8 @@ public sealed class StrategyViewModelTests : IAsyncDisposable
 
     private StrategyViewModel Vm => _vm ??= NewWindow();
 
-    private StrategyViewModel NewWindow() => new(_bar, _trade, _recorder, _settings, new FakeFolderOpener(), _time,
-        NullLogger<StrategyViewModel>.Instance);
+    private StrategyViewModel NewWindow() => new(_bar, _trade, _recorder, _settings, new FakeFolderOpener(), new ImmediateDispatcher(),
+        _time, NullLogger<StrategyViewModel>.Instance);
 
     private ScriptedConnection Deriv => _gateway.Latest!;
 
@@ -342,14 +342,59 @@ public sealed class StrategyViewModelTests : IAsyncDisposable
     }
 
     [Fact]
-    public async Task A_feed_that_is_not_live_stops_it()
+    public async Task A_short_gap_in_the_feed_pauses_it_and_it_goes_on_when_ticks_return()
+    {
+        await Running();
+
+        _time.Advance(TimeSpan.FromSeconds(6));   // no tick for 6 s: the feed is stale
+        Assert.Equal(FeedStatus.Waiting, _bar.Status);
+        Assert.True(Vm.IsRunning);
+        Assert.Contains("Paused", Vm.StateText);
+
+        LiveTick(3);
+        LiveTick(7);
+        Assert.Equal(7, Assert.Single(Deriv.Orders).Digit);
+    }
+
+    [Fact]
+    public async Task Nothing_is_bought_while_the_feed_is_not_live()
+    {
+        await Running();
+
+        _feed.SetState(ConnectionState.Connecting);
+        LiveTick(7);
+
+        Assert.Empty(Deriv.Orders);
+        Assert.True(Vm.IsRunning);
+    }
+
+    [Fact]
+    public async Task A_feed_not_live_for_over_a_minute_stops_it()
     {
         await Running();
 
         _feed.SetState(ConnectionState.Disconnected);
+        _time.Advance(TimeSpan.FromSeconds(59));
+        Assert.True(Vm.IsRunning);
 
+        _time.Advance(TimeSpan.FromSeconds(2));
         Assert.False(Vm.IsRunning);
         Assert.Contains("feed", Vm.StopReason);
+    }
+
+    [Fact]
+    public async Task A_feed_back_in_time_resets_the_minute()
+    {
+        await Running();
+
+        _feed.SetState(ConnectionState.Disconnected);
+        _time.Advance(TimeSpan.FromSeconds(40));
+        _feed.SetState(ConnectionState.Streaming);
+        LiveTick(3);
+        _feed.SetState(ConnectionState.Disconnected);
+        _time.Advance(TimeSpan.FromSeconds(40));
+
+        Assert.True(Vm.IsRunning);
     }
 
     [Fact]
