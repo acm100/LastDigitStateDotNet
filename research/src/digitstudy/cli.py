@@ -4,44 +4,59 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-from datetime import datetime, timezone
+from collections.abc import Awaitable, Callable
+from datetime import date, datetime, timezone
 from pathlib import Path
+from typing import Any
 
-from digitstudy.collector import DerivError, collect, default_root
-from digitstudy.deriv import PublicConnection
+from digitstudy.collector import PAGE_SIZE, DerivError, Summary, collect, default_root
+from digitstudy.deriv import PUBLIC_ENDPOINT, PublicConnection
 
 MAX_ATTEMPTS = 10
 
 
-async def _collect_with_retries(symbol: str, days: int, root: Path) -> None:
-    today = datetime.now(timezone.utc).date()
+async def collect_with_retries(connect: Callable[[], Any], *, symbol: str, days: int, today: date, root: Path,
+                               page_size: int = PAGE_SIZE,
+                               sleep: Callable[[float], Awaitable[None]] = asyncio.sleep) -> Summary:
+    """
+    Collects the period, opening a new connection after each drop and resuming with the first unfinished day; it
+    waits 1, 2, 4… up to 30 s between attempts. A refusal by Deriv is not retried: asking again won't help.
+    """
     for attempt in range(1, MAX_ATTEMPTS + 1):
         try:
-            async with PublicConnection() as connection:
-                summary = await collect(connection, symbol=symbol, days=days, today=today, root=root)
-            print(f"{summary.tick_count:,} ticks of {symbol}, {summary.first_day} to {summary.last_day}; "
-                  f"{len(summary.gaps)} gaps, {len(summary.duplicates)} duplicates. Summary: {root / symbol / 'summary.md'}")
-            return
+            connection = connect()
+            if hasattr(connection, "__aenter__"):
+                async with connection as open_connection:
+                    return await collect(open_connection, symbol, days, today, root, page_size)
+            return await collect(connection, symbol, days, today, root, page_size)
         except DerivError:
-            raise                                      # Deriv refused: retrying won't help
-        except Exception as error:                     # a dropped connection or timeout: resume after a pause
+            raise
+        except Exception as error:   # a dropped connection or a timeout
             if attempt == MAX_ATTEMPTS:
                 raise
             wait = min(30, 2 ** (attempt - 1))
             print(f"Connection problem ({error}); resuming in {wait} s (attempt {attempt + 1} of {MAX_ATTEMPTS})")
-            await asyncio.sleep(wait)
+            await sleep(wait)
+    raise AssertionError("unreachable")
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(prog="digitstudy", description="The digit study (docs/specs/model-strategy.md)")
     commands = parser.add_subparsers(dest="command", required=True)
-    collecting = commands.add_parser("collect", help="download past ticks from Deriv's public API")
+    collecting = commands.add_parser("collect", help="download past Ticks from Deriv's public API")
     collecting.add_argument("--symbol", default="R_100")
     collecting.add_argument("--days", type=int, default=30)
-    collecting.add_argument("--root", type=Path, default=default_root(), help="where the data goes (default: local app data)")
+    collecting.add_argument("--root", type=Path, default=default_root(),
+                            help="where the data goes (default: local app data, outside the repository)")
+    collecting.add_argument("--endpoint", default=PUBLIC_ENDPOINT, help="Deriv's public WebSocket endpoint")
     arguments = parser.parse_args()
-    if arguments.command == "collect":
-        asyncio.run(_collect_with_retries(arguments.symbol, arguments.days, arguments.root))
+
+    summary = asyncio.run(collect_with_retries(
+        lambda: PublicConnection(arguments.endpoint), symbol=arguments.symbol, days=arguments.days,
+        today=datetime.now(timezone.utc).date(), root=arguments.root))
+    print(f"{summary.tick_count:,} Ticks of {summary.symbol}, {summary.first_day} to {summary.last_day}; "
+          f"{len(summary.gaps)} gaps, {len(summary.duplicates)} duplicates. "
+          f"Summary: {arguments.root / summary.symbol / 'summary.md'}")
 
 
 if __name__ == "__main__":

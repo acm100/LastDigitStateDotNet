@@ -22,5 +22,6 @@ This downloads the 30 complete UTC days before today from Deriv's public API. It
 
 - **Where it goes:** `%LOCALAPPDATA%\LastDigit\research\R_100\` (`~/.local/share/LastDigit/research` on Linux), beside the bar's trades and outside the repository.
 - **Interruptions:** an interrupted run resumes with the first unfinished day; the command retries a dropped connection by itself.
-- **What's saved:** one file per day, `ticks-YYYY-MM-DD.csv`, with columns `time` (Unix seconds), `quote` and `last_digit`.
-- **Summary:** `summary.md` lists the period, the number of Ticks, any missing days, gaps (intervals longer than twice the usual spacing) and duplicate Ticks (each kept once).
+- **What's saved:** one file per day, `ticks-YYYY-MM-DD.csv`, with columns `quote_time` (Unix seconds), `quote` (at the symbol's pip size) and `last_digit`.
+- **Summary:** `summary.md` lists the period, the number of Ticks, any missing days, gaps (intervals longer than the usual spacing between Ticks, a single missing Tick included) and duplicate Ticks (each kept once).
+- **Endpoint:** `--endpoint` sets Deriv's public endpoint (ADR 0002).
