@@ -1,0 +1,131 @@
+using LastDigit.Core;
+using LastDigit.Presentation;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Time.Testing;
+
+namespace LastDigit.Tests.Presentation;
+
+/// <summary>
+/// "Export payout table": a price for every digit Contract, asked over Trade Mode's connection and written for the
+/// digit study (ticket 02 of the Model Strategy). Trade Mode runs on a scripted connection and a fake clock.
+/// </summary>
+public sealed class PayoutTableExporterTests : IAsyncDisposable
+{
+    private static readonly Account Demo = new("DOT1", AccountKind.Demo, "USD", 10000m);
+    private static readonly Account Real = new("CR1", AccountKind.Real, "USD", 100m);
+    private const string Token = "secret-token-123";
+
+    private readonly FakeTimeProvider _time = new(new DateTimeOffset(2026, 12, 22, 12, 0, 0, TimeSpan.Zero));
+    private readonly ScriptedGateway _gateway = new();
+    private readonly TradeModeViewModel _trade;
+    private readonly PayoutTableExporter _exporter;
+    private readonly string _folder = Path.Combine(Path.GetTempPath(), "lastdigit-payouts-" + Guid.NewGuid().ToString("N"));
+
+    public PayoutTableExporterTests()
+    {
+        _trade = new TradeModeViewModel(_gateway, new ImmediateDispatcher(), _time, new FakeAppWindows(),
+            NullLogger<TradeModeViewModel>.Instance);
+        _exporter = new PayoutTableExporter(_trade, _time, NullLogger<PayoutTableExporter>.Instance);
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await _trade.DisposeAsync();
+        if (Directory.Exists(_folder))
+            Directory.Delete(_folder, recursive: true);
+    }
+
+    private Task TradeModeOn(Account account) =>
+        _trade.StartAsync(new Login("123", Token, LoginMethod.PersonalToken, null), account, CancellationToken.None);
+
+    /// <summary>Runs the export, letting the fake clock tick one second at a time until it finishes.</summary>
+    private async Task<string?> Export()
+    {
+        var exporting = _exporter.ExportAsync("R_100", _folder, CancellationToken.None);
+        for (var second = 0; !exporting.IsCompleted && second < 600; second++)
+        {
+            await Task.Yield();
+            _time.Advance(TimeSpan.FromSeconds(1));
+        }
+        return await exporting;
+    }
+
+    private string[] Rows(string path) => File.ReadAllLines(path);
+
+    [Fact]
+    public async Task Every_digit_Contract_Deriv_offers_is_priced_for_1_and_2_ticks_and_written()
+    {
+        await TradeModeOn(Demo);
+
+        var path = await Export();
+
+        Assert.Equal(Path.Combine(_folder, "payouts-export-R_100.csv"), path);
+        var rows = Rows(path!);
+        Assert.Equal(PayoutTableExporter.Header, rows[0]);
+        Assert.Equal(76, rows.Length - 1);   // (Differs 0–9, Matches 0–9, Over 0–8, Under 1–9) × Durations 1 and 2
+        Assert.Contains("Differs,7,1,1.00,1.00,1.09,", rows);
+        Assert.Contains("Over,8,2,1.00,1.00,1.09,", rows);
+        Assert.DoesNotContain(rows, r => r.StartsWith("Over,9,", StringComparison.Ordinal) || r.StartsWith("Under,0,", StringComparison.Ordinal));
+        Assert.Empty(_gateway.Latest!.Orders);   // nothing bought
+    }
+
+    [Fact]
+    public async Task Prices_are_asked_at_most_one_a_second_to_stay_under_Derivs_limit()
+    {
+        await TradeModeOn(Demo);
+
+        var exporting = _exporter.ExportAsync("R_100", _folder, CancellationToken.None);
+        for (var second = 0; second < 10; second++)
+        {
+            await Task.Yield();
+            _time.Advance(TimeSpan.FromSeconds(1));
+        }
+
+        Assert.InRange(_gateway.Latest!.Quoted.Count, 1, 11);
+        while (!exporting.IsCompleted)
+        {
+            await Task.Yield();
+            _time.Advance(TimeSpan.FromSeconds(1));
+        }
+        await exporting;
+    }
+
+    [Fact]
+    public async Task A_refused_price_is_written_with_Derivs_reason_and_no_payout()
+    {
+        await TradeModeOn(Demo);
+        _gateway.Latest!.Prices = o => o is { Type: ContractType.Matches, Digit: 3, Duration: 2 }
+            ? new PriceQuote(null, null, "Trading is suspended, try later.")
+            : new PriceQuote(1.00m, 9.50m, null);
+
+        var rows = Rows((await Export())!);
+
+        Assert.Contains("Matches,3,2,1.00,,,\"Trading is suspended, try later.\"", rows);
+        Assert.Contains("Matches,4,2,1.00,1.00,9.50,", rows);
+    }
+
+    [Fact]
+    public async Task It_is_offered_only_in_Trade_Mode_on_a_Demo_Account()
+    {
+        Assert.False(_exporter.CanExport);
+
+        await TradeModeOn(Real);
+        Assert.False(_exporter.CanExport);
+        Assert.Null(await Export());
+        Assert.False(Directory.Exists(_folder));
+
+        _trade.Stop();
+        await TradeModeOn(Demo);
+        Assert.True(_exporter.CanExport);
+    }
+
+    [Fact]
+    public async Task The_file_holds_no_token()
+    {
+        await TradeModeOn(Demo);
+
+        var path = await Export();
+
+        Assert.DoesNotContain(Token, File.ReadAllText(path!), StringComparison.Ordinal);
+    }
+}

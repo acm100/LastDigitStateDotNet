@@ -157,6 +157,13 @@ public sealed partial class TradeModeViewModel : ObservableObject, IAsyncDisposa
         }
     }
 
+    /// <summary>Deriv's price for a Contract, without buying it (see <see cref="ITradeConnection.QuoteAsync"/>).</summary>
+    /// <exception cref="InvalidOperationException">Trade Mode is off.</exception>
+    public Task<PriceQuote> QuoteAsync(ContractOrder order, CancellationToken cancellationToken) =>
+        _connection is { } connection
+            ? connection.QuoteAsync(order, cancellationToken)
+            : throw new InvalidOperationException("Trade Mode is off.");
+
     /// <summary>Switches Trade Mode off and closes the connection; the Login stays for this app run.</summary>
     public void Stop()
     {

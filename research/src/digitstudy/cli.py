@@ -1,4 +1,4 @@
-"""Command line: `uv run digitstudy collect --symbol R_100 --days 30`."""
+"""Command line: `uv run digitstudy collect --symbol R_100 --days 30`, `uv run digitstudy payouts`."""
 
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ from typing import Any
 
 from digitstudy.collector import PAGE_SIZE, DerivError, Summary, collect, default_root
 from digitstudy.deriv import PUBLIC_ENDPOINT, PublicConnection
+from digitstudy.payouts import build_table, default_trades_folder, table_path
 
 MAX_ATTEMPTS = 10
 
@@ -49,7 +50,15 @@ def main() -> None:
     collecting.add_argument("--root", type=Path, default=default_root(),
                             help="where the data goes (default: local app data, outside the repository)")
     collecting.add_argument("--endpoint", default=PUBLIC_ENDPOINT, help="Deriv's public WebSocket endpoint")
+    pricing = commands.add_parser("payouts", help="merge the contract CSVs and the bar's Demo price export")
+    pricing.add_argument("--symbol", default="R_100")
+    pricing.add_argument("--root", type=Path, default=default_root(), help="the research data folder")
+    pricing.add_argument("--trades", type=Path, default=default_trades_folder(), help="the bar's contract CSVs")
     arguments = parser.parse_args()
+
+    if arguments.command == "payouts":
+        report_payouts(arguments.symbol, arguments.root, arguments.trades)
+        return
 
     summary = asyncio.run(collect_with_retries(
         lambda: PublicConnection(arguments.endpoint), symbol=arguments.symbol, days=arguments.days,
@@ -57,6 +66,15 @@ def main() -> None:
     print(f"{summary.tick_count:,} Ticks of {summary.symbol}, {summary.first_day} to {summary.last_day}; "
           f"{len(summary.gaps)} gaps, {len(summary.duplicates)} duplicates. "
           f"Summary: {arguments.root / summary.symbol / 'summary.md'}")
+
+
+def report_payouts(symbol: str, root: Path, trades: Path) -> None:
+    table = build_table(trades_folder=trades, root=root, symbol=symbol)
+    sources = [source for _, source in table.payouts.values()]
+    print(f"{len(table.payouts)} payouts for {symbol}: {sources.count('trades')} from won Contracts, "
+          f"{sources.count('export')} from the Demo export. Table: {table_path(root, symbol)}")
+    for (kind, digit, duration), reason in table.missing.items():
+        print(f"  missing: {kind} {digit}, {duration} tick{'s' if duration > 1 else ''} ({reason})")
 
 
 if __name__ == "__main__":

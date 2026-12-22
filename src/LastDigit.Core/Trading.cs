@@ -111,6 +111,9 @@ public sealed record ContractOutcome(
 
 /// <summary>The connection Trade Mode keeps to the Active Account. It reconnects on its own until disposed.</summary>
 /// <remarks>Events may be raised on any thread; consumers marshal to their own thread.</remarks>
+/// <summary>Deriv's price for a Contract: what it costs and what it pays if won; or why there is none.</summary>
+public sealed record PriceQuote(decimal? AskPrice, decimal? Payout, string? Refusal);
+
 public interface ITradeConnection : IAsyncDisposable
 {
     /// <summary>The Active Account.</summary>
@@ -128,6 +131,12 @@ public interface ITradeConnection : IAsyncDisposable
     /// a short while for it.
     /// </summary>
     Task<ContractOutcome> BuyAsync(ContractOrder order, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Asks Deriv for the price of a Contract without buying it. A refusal by Deriv (or no answer) is a quote with a
+    /// <see cref="PriceQuote.Refusal"/>, not an exception.
+    /// </summary>
+    Task<PriceQuote> QuoteAsync(ContractOrder order, CancellationToken cancellationToken);
 }
 
 /// <summary>Logging in to Deriv and reaching the user's Accounts. Implemented by an adapter (Deriv).</summary>

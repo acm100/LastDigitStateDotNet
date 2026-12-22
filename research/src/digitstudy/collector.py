@@ -117,7 +117,7 @@ def default_root() -> Path:
     return (Path(base) if base else Path.home() / ".local" / "share") / "LastDigit" / "research"
 
 
-def _write_atomically(path: Path, text: str) -> None:
+def write_atomically(path: Path, text: str) -> None:
     """The file appears only once complete: written beside it, then moved into place."""
     temporary = path.with_suffix(".partial")
     temporary.write_text(text, encoding="utf-8", newline="")
@@ -144,7 +144,7 @@ class DayStore:
         writer.writerow(["quote_time", "quote", "last_digit"])
         writer.writerows([t.quote_time, str(t.quote), t.last_digit] for t in ticks)
         self.folder.mkdir(parents=True, exist_ok=True)
-        _write_atomically(self.path(day), text.getvalue())
+        write_atomically(self.path(day), text.getvalue())
 
     @property
     def progress_path(self) -> Path:
@@ -161,7 +161,7 @@ class DayStore:
     def record_finished(self, days: dict[date, list[int]]) -> None:
         self.folder.mkdir(parents=True, exist_ok=True)
         finished = {d.isoformat(): days[d] for d in sorted(days)}
-        _write_atomically(self.progress_path, json.dumps({"finished": finished}, indent=1))
+        write_atomically(self.progress_path, json.dumps({"finished": finished}, indent=1))
 
 
 @dataclass(frozen=True)
@@ -234,7 +234,7 @@ def write_summary(store: DayStore, summary: Summary) -> None:
         "",
     ]
     store.folder.mkdir(parents=True, exist_ok=True)
-    _write_atomically(store.folder / "summary.md", "\n".join(lines))
+    write_atomically(store.folder / "summary.md", "\n".join(lines))
 
 
 def period(days: int, today: date) -> list[date]:

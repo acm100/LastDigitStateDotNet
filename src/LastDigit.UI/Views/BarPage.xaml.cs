@@ -12,17 +12,45 @@ public partial class BarPage : ContentPage
 
     private readonly TradeModeViewModel _trade;
     private readonly IScreenDock _dock;
+    private readonly PayoutTableExporter _payouts;
 
-    public BarPage(BarViewModel viewModel, TradeModeViewModel trade, IScreenDock dock, ILogger<BarPage> logger)
+    public BarPage(BarViewModel viewModel, TradeModeViewModel trade, IScreenDock dock, PayoutTableExporter payouts,
+        ILogger<BarPage> logger)
     {
         _viewModel = viewModel;
         _trade = trade;
         _dock = dock;
+        _payouts = payouts;
         _logger = logger;
         InitializeComponent();
         BindingContext = viewModel;
         TradeArea.BindingContext = trade;
+        _payouts.PropertyChanged += (_, _) => Dispatcher.Dispatch(ShowPayoutExportState);
         Loaded += OnLoaded;
+    }
+
+    /// <summary>The menu item follows the exporter: enabled only in Trade Mode on Demo, its progress while running.</summary>
+    private void ShowPayoutExportState()
+    {
+        ExportPayoutsMenuItem.IsEnabled = _payouts.CanExport;
+        ExportPayoutsMenuItem.Text = _payouts.IsExporting
+            ? $"Exporting payout table… {_payouts.ProgressText}"
+            : "Export payout table (Demo)";
+    }
+
+    private async void OnExportPayoutTableClicked(object? sender, EventArgs e)
+    {
+        try
+        {
+            var path = await _payouts.ExportAsync(_viewModel.SelectedSymbol.Code, PayoutTableExporter.DefaultFolder(),
+                CancellationToken.None);
+            if (path is null)
+                _logger.LogWarning("The payout table can only be exported in Trade Mode on a Demo Account");
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Exporting the payout table failed");
+        }
     }
 
     private async void OnLoaded(object? sender, EventArgs e)

@@ -63,6 +63,29 @@ internal sealed partial class DerivTradeConnection : ITradeConnection
         _loop = Task.Run(() => RunAsync(transport, _stop.Token), CancellationToken.None);
     }
 
+    public async Task<PriceQuote> QuoteAsync(ContractOrder order, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(order);
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+        if (DerivRequests.ToDerivContractType(order.Type) is not { } contractType)
+            return new PriceQuote(null, null, $"The contract type {order.Type} is not supported.");
+        try
+        {
+            var reply = await RequestAsync(id => DerivRequests.DigitProposal(order.SymbolCode, contractType, order.Digit,
+                order.Duration, order.Stake, Account.Currency, id), cancellationToken).ConfigureAwait(false);
+            return reply switch
+            {
+                ProposalMessage price => new PriceQuote(price.AskPrice, price.Payout, null),
+                ErrorMessage refused => new PriceQuote(null, null, refused.Message),
+                _ => new PriceQuote(null, null, "Unexpected answer from Deriv."),
+            };
+        }
+        catch (Exception ex) when (ex is IOException or TimeoutException)
+        {
+            return new PriceQuote(null, null, $"No price from Deriv: {ex.Message}");
+        }
+    }
+
     public async Task<ContractOutcome> BuyAsync(ContractOrder order, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(order);

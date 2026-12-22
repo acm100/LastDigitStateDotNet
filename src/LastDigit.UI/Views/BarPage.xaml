@@ -29,6 +29,8 @@
                 <MenuFlyoutItem Text="Start or stop trade mode" Clicked="OnToggleTradeModeClicked" />
                 <MenuFlyoutItem Text="Show strategy" Clicked="OnShowStrategyClicked" />
                 <MenuFlyoutItem Text="Show log" Clicked="OnShowLogClicked" />
+                <MenuFlyoutItem x:Name="ExportPayoutsMenuItem" Text="Export payout table (Demo)" IsEnabled="False"
+                                Clicked="OnExportPayoutTableClicked" />
                 <MenuFlyoutSeparator />
                 <MenuFlyoutItem x:Name="DockMenuItem" Text="Detach from top" Clicked="OnToggleDockClicked" />
                 <MenuFlyoutSeparator />
