@@ -21,6 +21,7 @@
   <ItemGroup>
     <ProjectReference Include="..\LastDigit.UI\LastDigit.UI.csproj" />
     <ProjectReference Include="..\LastDigit.Deriv\LastDigit.Deriv.csproj" />
+    <ProjectReference Include="..\LastDigit.Models\LastDigit.Models.csproj" />
   </ItemGroup>
 
 </Project>

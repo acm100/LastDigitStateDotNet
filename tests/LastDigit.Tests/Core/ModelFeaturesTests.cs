@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Text.Json;
 using LastDigit.Core;
 
@@ -10,46 +9,27 @@ namespace LastDigit.Tests.Core;
 /// </summary>
 public class ModelFeaturesTests
 {
-    private static readonly JsonElement Vectors =
-        JsonDocument.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "feature-test-vectors.json"))).RootElement;
+    private static readonly JsonElement Vectors = FeatureVectors.Root;
 
     public static TheoryData<string> Cases()
     {
         var names = new TheoryData<string>();
-        foreach (var testCase in Vectors.GetProperty("cases").EnumerateArray())
-            names.Add(testCase.GetProperty("name").GetString()!);
+        foreach (var testCase in FeatureVectors.All)
+            names.Add(FeatureVectors.NameOf(testCase));
         return names;
     }
 
-    private static JsonElement Case(string name) =>
-        Vectors.GetProperty("cases").EnumerateArray().Single(c => c.GetProperty("name").GetString() == name);
+    private static JsonElement Case(string name) => FeatureVectors.Case(name);
 
-    private static Symbol SymbolWith(PipSize pipSize) => new("R_100", "Volatility 100 Index", pipSize);
+    private static Symbol SymbolWith(PipSize pipSize) => FeatureVectors.SymbolWith(pipSize);
 
-    private static (List<Tick> Ticks, int Newest, PipSize PipSize) TicksOf(JsonElement testCase)
-    {
-        var pipSize = new PipSize(testCase.GetProperty("pip_size").GetInt32());
-        var symbol = SymbolWith(pipSize);
-        var ticks = new List<Tick>();
-        foreach (var segment in testCase.GetProperty("segments").EnumerateArray())
-        {
-            for (var i = 0; i < segment.GetProperty("times").GetInt32(); i++)
-            {
-                foreach (var quote in segment.GetProperty("quotes").EnumerateArray())
-                {
-                    ticks.Add(Tick.Create(symbol, DateTimeOffset.FromUnixTimeSeconds(1_766_400_000 + ticks.Count),
-                        decimal.Parse(quote.GetString()!, CultureInfo.InvariantCulture)));
-                }
-            }
-        }
-        var newest = testCase.TryGetProperty("newest", out var n) ? n.GetInt32() : ticks.Count - 1;
-        return (ticks, newest, pipSize);
-    }
+    private static (List<Tick> Ticks, int Newest, PipSize PipSize) TicksOf(JsonElement testCase) =>
+        FeatureVectors.TicksOf(testCase);
 
     [Fact]
     public void The_feature_version_and_layout_are_the_test_vectors()
     {
-        Assert.Equal(Vectors.GetProperty("feature_version").GetInt32(), ModelFeatures.Version);
+        Assert.Equal(ModelFeatures.Version, Vectors.GetProperty("feature_version").GetInt32());
         var layout = Vectors.GetProperty("layout").EnumerateArray()
             .Select(g => (g[0].GetString()!, g[1].GetInt32())).ToList();
         Assert.Equal(layout, ModelFeatures.Layout);

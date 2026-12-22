@@ -1,4 +1,5 @@
 using LastDigit.Deriv;
+using LastDigit.Models;
 using LastDigit.Linux.Docking;
 using LastDigit.UI;
 using LastDigit.UI.Services;
@@ -16,6 +17,7 @@ public static class MauiProgram
 
         builder.Services
             .AddDerivTickFeed()
+            .AddDigitModels()
             .AddLastDigitUi()
             .AddSingleton<IScreenDock, LinuxScreenDock>();
 
