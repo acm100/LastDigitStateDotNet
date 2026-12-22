@@ -77,7 +77,7 @@ def _decimal(text: str | None) -> Decimal | None:
 def _contract(row: dict[str, str]) -> Contract | None:
     try:
         key = Contract(row["contract_type"], int(row["digit"]), int(row["duration"]))
-    except (ContractError, TypeError, ValueError):
+    except (KeyError, TypeError, ValueError):
         return None
     return key if key in OFFERED else None
 
@@ -98,7 +98,7 @@ def from_won_contracts(folder: Path, symbol: str) -> dict[Contract, Decimal]:
                     continue
                 try:
                     bought_at = datetime.fromisoformat(row["bought_at"])
-                except (ContractError, TypeError, ValueError):
+                except (KeyError, TypeError, ValueError):
                     continue
                 if key not in newest or bought_at >= newest[key][0]:
                     newest[key] = (bought_at, per_stake)
