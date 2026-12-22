@@ -52,6 +52,45 @@ public static class DerivRequests
         w.WriteNumber("req_id", reqId);
     });
 
+    /// <summary>A one-off price for a digit Contract (Deriv does not stream digit proposals for the Volatility indices).</summary>
+    public static string DigitProposal(string symbolCode, string contractType, int digit, int duration, decimal stake, string currency,
+        int reqId) => Write(w =>
+    {
+        w.WriteNumber("proposal", 1);
+        w.WriteString("contract_type", contractType);
+        w.WriteString("barrier", digit.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        w.WriteNumber("duration", duration);
+        w.WriteString("duration_unit", "t");
+        w.WriteString("basis", "stake");
+        w.WriteNumber("amount", stake);
+        w.WriteString("currency", currency);
+        w.WriteString("underlying_symbol", symbolCode);
+        w.WriteNumber("req_id", reqId);
+    });
+
+    /// <summary>Buys a priced proposal; a proposal id can't be bought twice, unlike a buy with parameters.</summary>
+    public static string Buy(string proposalId, decimal maxPrice, int reqId) => Write(w =>
+    {
+        w.WriteString("buy", proposalId);
+        w.WriteNumber("price", maxPrice);
+        w.WriteNumber("req_id", reqId);
+    });
+
+    /// <summary>Updates of a bought Contract until it settles.</summary>
+    public static string OpenContractAndSubscribe(long contractId, int reqId) => Write(w =>
+    {
+        w.WriteNumber("proposal_open_contract", 1);
+        w.WriteNumber("contract_id", contractId);
+        w.WriteNumber("subscribe", 1);
+        w.WriteNumber("req_id", reqId);
+    });
+
+    public static string Forget(string subscriptionId, int reqId) => Write(w =>
+    {
+        w.WriteString("forget", subscriptionId);
+        w.WriteNumber("req_id", reqId);
+    });
+
     public static string Ping(int reqId) => Write(w =>
     {
         w.WriteNumber("ping", 1);

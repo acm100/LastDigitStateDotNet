@@ -21,6 +21,19 @@ public static class SettingKeys
 
     /// <summary>The user's Deriv App ID: identifies their app registration, not a secret. Never a token.</summary>
     public const string DerivAppId = "deriv_app_id";
+
+    // The Strategy window's settings (never anything about a Login).
+    public const string StrategyType = "strategy_type";
+    public const string StrategyBaseStake = "strategy_base_stake";
+    public const string StrategyWinCompounding = "strategy_win_compounding";
+    public const string StrategyDuration = "strategy_duration";
+    public const string StrategyMinimumAbsence = "strategy_minimum_absence";
+    public const string StrategyKind = "strategy_kind";
+    public const string StrategyAveragePeriod = "strategy_average_period";
+    public const string StrategyWaitingTime = "strategy_waiting_time";
+    public const string StrategyWaitingUnit = "strategy_waiting_unit";
+    public const string StrategyLossLimitEnabled = "strategy_loss_limit_enabled";
+    public const string StrategyLossLimit = "strategy_loss_limit";
 }
 
 /// <summary>Puts text on the system clipboard.</summary>
@@ -48,4 +61,6 @@ public interface IAppWindows
 
     /// <summary>The login window, shown when Trade Mode is switched on.</summary>
     void ShowLogin();
+
+    void ShowStrategy();
 }

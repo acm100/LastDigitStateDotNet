@@ -131,6 +131,32 @@ public sealed partial class TradeModeViewModel : ObservableObject, IAsyncDisposa
         Log.Started(_logger, account.Id, account.Kind);
     }
 
+    /// <summary>
+    /// Whether a Contract bought here has not settled yet. Kept here, not in a Strategy window, so a reopened window or a
+    /// new Strategy Run can't buy a second Contract alongside it.
+    /// </summary>
+    [ObservableProperty]
+    public partial bool HasOpenContract { get; private set; }
+
+    /// <summary>Buys a Contract on the Active Account and waits until it settles (see <see cref="ITradeConnection.BuyAsync"/>).</summary>
+    /// <exception cref="InvalidOperationException">Trade Mode is off, or a Contract is already open.</exception>
+    public async Task<ContractOutcome> BuyAsync(ContractOrder order, CancellationToken cancellationToken)
+    {
+        if (_connection is not { } connection)
+            throw new InvalidOperationException("Trade Mode is off.");
+        if (HasOpenContract)
+            throw new InvalidOperationException("A Contract is already open.");
+        HasOpenContract = true;
+        try
+        {
+            return await connection.BuyAsync(order, cancellationToken);
+        }
+        finally
+        {
+            HasOpenContract = false;
+        }
+    }
+
     /// <summary>Switches Trade Mode off and closes the connection; the Login stays for this app run.</summary>
     public void Stop()
     {

@@ -1,0 +1,589 @@
+using LastDigit.Core;
+using LastDigit.Presentation;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Time.Testing;
+
+namespace LastDigit.Tests.Presentation;
+
+/// <summary>
+/// The Strategy, driven from outside: live Ticks through the bar's feed, Trade Mode on a scripted connection, a fake
+/// clock kept live by filler ticks (as the real feed is). The Timeline Length is the default 1000 Ticks.
+/// </summary>
+public sealed class StrategyViewModelTests : IAsyncDisposable
+{
+    private static readonly Symbol R100 = new("R_100", "Volatility 100 Index", new PipSize(2));
+    private static readonly Symbol R50 = new("R_50", "Volatility 50 Index", new PipSize(4));
+    private static readonly Account Demo = new("DOT1", AccountKind.Demo, "USD", 10000m);
+
+    private readonly FakeTimeProvider _time = new(new DateTimeOffset(2026, 12, 22, 12, 0, 0, TimeSpan.Zero));
+    private readonly FakeTickFeed _feed = new() { Symbols = () => [R100, R50] };
+    private readonly ScriptedGateway _gateway = new();
+    private readonly MemorySettings _settings = new();
+    private readonly MemoryRecorder _recorder = new();
+    private readonly BarViewModel _bar;
+    private readonly TradeModeViewModel _trade;
+    private StrategyViewModel? _vm;
+    private int _second;
+
+    public StrategyViewModelTests()
+    {
+        var ui = new ImmediateDispatcher();
+        var windows = new FakeAppWindows();
+        _bar = new BarViewModel(_feed, ui, _settings, _time, NullLogger<BarViewModel>.Instance, windows);
+        _trade = new TradeModeViewModel(_gateway, ui, _time, windows, NullLogger<TradeModeViewModel>.Instance);
+    }
+
+    private StrategyViewModel Vm => _vm ??= NewWindow();
+
+    private StrategyViewModel NewWindow() => new(_bar, _trade, _recorder, _settings, new FakeFolderOpener(), _time,
+        NullLogger<StrategyViewModel>.Instance);
+
+    private ScriptedConnection Deriv => _gateway.Latest!;
+
+    public async ValueTask DisposeAsync()
+    {
+        _vm?.Dispose();
+        await _trade.DisposeAsync();
+        _bar.Dispose();
+    }
+
+    /// <summary>
+    /// 180 Ticks of every digit but 7, a Double of 7, then 9 more without 7: the Least Frequent Digit is 7 (twice), it
+    /// has a Double, and it has been absent for 9 Ticks. Filler ticks and a few more 7s keep it that way.
+    /// </summary>
+    private static int[] SevenIsRareWithDouble() =>
+        [.. Enumerable.Repeat(Fillers, 20).SelectMany(d => d), 7, 7, .. Fillers];
+
+    private static readonly int[] Fillers = [0, 1, 2, 3, 4, 5, 6, 8, 9];
+    private int _filler;
+
+    /// <summary>Feed live with <paramref name="history"/>, Trade Mode on the Demo Account.</summary>
+    private async Task Ready(int[] history)
+    {
+        await _bar.StartAsync(CancellationToken.None);
+        _feed.SetState(ConnectionState.Streaming);
+        _feed.LoadHistory(R100, _time.GetUtcNow(), [.. history.Select(d => NextTick(d))]);
+        await _trade.StartAsync(new Login("123", "token", LoginMethod.PersonalToken, null), Demo, CancellationToken.None);
+    }
+
+    private async Task Running(int[]? history = null, Action<StrategyViewModel>? setUp = null)
+    {
+        await Ready(history ?? SevenIsRareWithDouble());
+        Vm.BaseStake = "1.00";
+        setUp?.Invoke(Vm);
+        Assert.True(Vm.CanStart, Vm.ValidationError);
+        Vm.StartCommand.Execute(null);
+        Assert.True(Vm.IsRunning);
+    }
+
+    private Tick NextTick(int digit) =>
+        Tick.Create(R100, DateTimeOffset.FromUnixTimeSeconds(1_766_400_000 + _second++), 1000m + digit / 100m);
+
+    private void LiveTick(int digit) => _feed.SendTick(NextTick(digit), _time.GetUtcNow());
+
+    /// <summary>Lets <paramref name="span"/> pass with a filler tick every 4 s, so the feed stays live (it is stale after 5 s).</summary>
+    private void Pass(TimeSpan span)
+    {
+        while (span > TimeSpan.Zero)
+        {
+            var step = span < TimeSpan.FromSeconds(4) ? span : TimeSpan.FromSeconds(4);
+            _time.Advance(step);
+            span -= step;
+            LiveTick(Fillers[_filler++ % Fillers.Length]);
+        }
+    }
+
+    // ---- trigger --------------------------------------------------------------------------------
+
+    [Fact]
+    public async Task The_first_live_tick_ending_in_the_Least_Frequent_Digit_buys_a_Differs_Contract_on_it()
+    {
+        await Running();
+
+        LiveTick(3);
+        Assert.Empty(Deriv.Orders);
+
+        LiveTick(7);
+        Assert.Equal(new ContractOrder("R_100", ContractType.Differs, 7, 1, 1.00m), Assert.Single(Deriv.Orders));
+    }
+
+    [Fact]
+    public async Task Without_a_Double_of_the_Least_Frequent_Digit_nothing_is_bought()
+    {
+        int[] sevenTwiceApart = [.. Enumerable.Repeat(Fillers, 20).SelectMany(d => d), 7, 0, 7, .. Fillers];
+        await Running(sevenTwiceApart);
+
+        LiveTick(7);
+
+        Assert.Empty(Deriv.Orders);
+    }
+
+    [Fact]
+    public async Task On_a_tie_the_smaller_digit_is_the_Least_Frequent_Digit()
+    {
+        int[] others = [0, 1, 2, 3, 5, 6, 8, 9];
+        int[] fourAndSevenDoubled = [.. Enumerable.Repeat(others, 5).SelectMany(d => d), 7, 7, 4, 4, .. others];
+        await Running(fourAndSevenDoubled);
+
+        LiveTick(7);
+        Assert.Empty(Deriv.Orders);   // 4 and 7 tie at two each: the smaller, 4, is the Least Frequent Digit
+
+        LiveTick(4);
+        Assert.Equal(4, Assert.Single(Deriv.Orders).Digit);
+    }
+
+    [Fact]
+    public async Task The_toggle_buys_Matches_instead_with_the_chosen_Duration()
+    {
+        await Running(setUp: vm =>
+        {
+            vm.IsMatches = true;
+            vm.Duration = 5;
+        });
+
+        LiveTick(7);
+
+        var order = Assert.Single(Deriv.Orders);
+        Assert.Equal(ContractType.Matches, order.Type);
+        Assert.Equal(5, order.Duration);
+    }
+
+    [Fact]
+    public async Task Only_one_Contract_is_open_at_a_time()
+    {
+        await Running();
+
+        LiveTick(7);
+        LiveTick(7);
+
+        Assert.Single(Deriv.Orders);
+    }
+
+    [Fact]
+    public async Task The_next_Contract_waits_the_Waiting_Time_from_when_the_last_one_settled()
+    {
+        await Running(setUp: vm =>
+        {
+            vm.WaitingTime = "2";
+            vm.WaitingUnit = WaitingUnit.Minutes;
+        });
+        LiveTick(7);
+        Pass(TimeSpan.FromSeconds(30));
+        Deriv.Win(0.09m, _time.GetUtcNow());
+
+        Pass(TimeSpan.FromSeconds(119));
+        LiveTick(7);
+        Assert.Single(Deriv.Orders);
+
+        Pass(TimeSpan.FromSeconds(1));
+        foreach (var filler in Fillers.Take(5))
+            LiveTick(filler);   // the 7 just seen must be absent for the Minimum Absence again
+        LiveTick(7);
+        Assert.Equal(2, Deriv.Orders.Count);
+    }
+
+    [Theory]
+    [InlineData(5, 4, false)]
+    [InlineData(5, 5, true)]
+    [InlineData(10, 9, false)]
+    [InlineData(10, 10, true)]
+    public async Task The_digit_must_have_been_absent_for_the_Minimum_Absence(int minimumAbsence, int ticksSince, bool buys)
+    {
+        int[] history = [.. Enumerable.Repeat(Fillers, 20).SelectMany(d => d), 7, 7, .. Enumerable.Range(0, ticksSince).Select(i => Fillers[i % Fillers.Length])];
+        await Running(history, vm => vm.MinimumAbsence = minimumAbsence);
+
+        LiveTick(7);
+
+        Assert.Equal(buys ? 1 : 0, Deriv.Orders.Count);
+    }
+
+    [Fact]
+    public async Task The_triggering_tick_is_not_counted_in_the_frequencies_it_is_tested_against()
+    {
+        // Before the trigger, 3 has 20 (with a Double) and 1 has 21: 3 is least frequent. The trigger tick would make
+        // it 21, tying with 1 (which would win the tie), but it is judged on the Ticks before it.
+        int[] withoutOneAndThree = [0, 2, 4, 5, 6, 7, 8, 9];
+        int[] history =
+        [
+            .. Enumerable.Repeat(withoutOneAndThree, 21).SelectMany(d => d), .. Enumerable.Repeat(1, 21),
+            .. Enumerable.Repeat(new[] { 3, 0 }, 18).SelectMany(d => d), 3, 3, .. withoutOneAndThree,
+        ];
+        await Running(history);
+
+        LiveTick(3);
+
+        Assert.Equal(3, Assert.Single(Deriv.Orders).Digit);
+    }
+
+    // ---- stake ----------------------------------------------------------------------------------
+
+    [Fact]
+    public async Task Win_Compounding_adds_the_won_profit_in_whole_cents_and_a_loss_goes_back_to_the_Base_Stake()
+    {
+        await Running(setUp: vm =>
+        {
+            vm.WinCompounding = true;
+            vm.WaitingTime = "1";
+        });
+
+        LiveTick(7);
+        Deriv.Win(0.087m, _time.GetUtcNow());
+        Pass(TimeSpan.FromMinutes(1));
+        LiveTick(7);
+        Assert.Equal(1.08m, Deriv.Orders[^1].Stake);   // 1.087 rounded down to cents
+
+        Deriv.Win(0.09m, _time.GetUtcNow());
+        Pass(TimeSpan.FromMinutes(1));
+        LiveTick(7);
+        Assert.Equal(1.17m, Deriv.Orders[^1].Stake);
+
+        Deriv.Lose(_time.GetUtcNow());
+        Pass(TimeSpan.FromMinutes(1));
+        LiveTick(7);
+        Assert.Equal(1.00m, Deriv.Orders[^1].Stake);
+    }
+
+    [Fact]
+    public async Task Without_Win_Compounding_every_Contract_uses_the_Base_Stake()
+    {
+        await Running(setUp: vm => vm.WaitingTime = "1");
+
+        LiveTick(7);
+        Deriv.Win(0.087m, _time.GetUtcNow());
+        Pass(TimeSpan.FromMinutes(1));
+        LiveTick(7);
+
+        Assert.Equal(1.00m, Deriv.Orders[^1].Stake);
+    }
+
+    // ---- rejections and the Loss Limit ------------------------------------------------------
+
+    [Fact]
+    public async Task A_rejected_buy_is_recorded_keeps_the_Strategy_running_and_restarts_the_Waiting_Time()
+    {
+        await Running(setUp: vm => vm.WaitingTime = "1");
+        LiveTick(7);
+
+        Deriv.Reject("Minimum stake is 0.35.", _time.GetUtcNow());
+
+        Assert.True(Vm.IsRunning);
+        var record = Assert.Single(_recorder.Records);
+        Assert.Equal(ContractResult.Rejected, record.Result);
+        Assert.Equal("Minimum stake is 0.35.", record.Reason);
+        LiveTick(7);
+        Assert.Single(Deriv.Orders);
+        Pass(TimeSpan.FromMinutes(1));
+        LiveTick(7);
+        Assert.Equal(2, Deriv.Orders.Count);
+    }
+
+    [Fact]
+    public async Task The_Loss_Limit_stops_the_Strategy_Run_on_its_net_result()
+    {
+        await Running(setUp: vm =>
+        {
+            vm.WaitingTime = "1";
+            vm.LossLimitEnabled = true;
+            vm.LossLimit = "1.50";
+        });
+
+        LiveTick(7);
+        Deriv.Lose(_time.GetUtcNow());           // −1.00
+        Assert.True(Vm.IsRunning);
+        Pass(TimeSpan.FromMinutes(1));
+        LiveTick(7);
+        Deriv.Lose(_time.GetUtcNow());           // −2.00
+
+        Assert.False(Vm.IsRunning);
+        Assert.Contains("Loss Limit", Vm.StopReason);
+    }
+
+    [Fact]
+    public async Task With_the_Loss_Limit_off_losses_do_not_stop_it()
+    {
+        await Running(setUp: vm =>
+        {
+            vm.WaitingTime = "1";
+            vm.LossLimitEnabled = false;
+            vm.LossLimit = "1.50";
+        });
+
+        LiveTick(7);
+        Deriv.Lose(_time.GetUtcNow());
+        Pass(TimeSpan.FromMinutes(1));
+        LiveTick(7);
+        Deriv.Lose(_time.GetUtcNow());
+
+        Assert.True(Vm.IsRunning);
+    }
+
+    // ---- automatic stops ----------------------------------------------------------------------
+
+    [Fact]
+    public async Task Switching_Trade_Mode_off_stops_it()
+    {
+        await Running();
+
+        _trade.ToggleCommand.Execute(null);
+
+        Assert.False(Vm.IsRunning);
+        Assert.Contains("Trade Mode", Vm.StopReason);
+    }
+
+    [Fact]
+    public async Task Switching_the_Volatility_index_stops_it()
+    {
+        await Running();
+
+        _bar.SelectedSymbol = R50;
+
+        Assert.False(Vm.IsRunning);
+        Assert.Contains("Volatility index", Vm.StopReason);
+    }
+
+    [Fact]
+    public async Task A_feed_that_is_not_live_stops_it()
+    {
+        await Running();
+
+        _feed.SetState(ConnectionState.Disconnected);
+
+        Assert.False(Vm.IsRunning);
+        Assert.Contains("feed", Vm.StopReason);
+    }
+
+    [Fact]
+    public async Task Start_waits_until_the_previous_runs_Contract_has_settled()
+    {
+        await Running();
+        LiveTick(7);
+
+        Vm.StopCommand.Execute(null);
+        Assert.False(Vm.CanStart);
+
+        Deriv.Lose(_time.GetUtcNow());
+        Assert.True(Vm.CanStart);
+        Assert.Equal(1, Vm.Losses);   // the old run's result stays in the old run
+        Vm.StartCommand.Execute(null);
+        Assert.Equal(0, Vm.Losses);
+    }
+
+    [Fact]
+    public async Task A_new_window_does_not_buy_while_a_closed_windows_Contract_is_still_open()
+    {
+        await Running();
+        LiveTick(7);
+        Vm.Dispose();
+
+        using var next = NewWindow();
+        Assert.False(next.CanStart);
+        Deriv.Win(0.09m, _time.GetUtcNow());
+        Assert.True(next.CanStart);
+    }
+
+    [Fact]
+    public async Task A_failing_recorder_does_not_jam_the_Strategy()
+    {
+        _recorder.Fail = true;
+        await Running(setUp: vm => vm.WaitingTime = "1");
+        LiveTick(7);
+
+        Deriv.Win(0.09m, _time.GetUtcNow());
+        Pass(TimeSpan.FromMinutes(1));
+        LiveTick(7);
+
+        Assert.Equal(2, Deriv.Orders.Count);
+    }
+
+    [Fact]
+    public async Task An_unknown_result_is_counted_apart_and_stops_the_Strategy()
+    {
+        await Running();
+        LiveTick(7);
+
+        Deriv.Unknown("No answer to the purchase; check the statement on Deriv.", _time.GetUtcNow());
+
+        Assert.Equal((0, 1), (Vm.Rejections, Vm.Unknowns));
+        Assert.False(Vm.IsRunning);
+        Assert.Contains("statement", Vm.StopReason);
+    }
+
+    [Fact]
+    public async Task Closing_the_window_stops_it_but_a_bought_Contract_is_still_recorded()
+    {
+        await Running();
+        LiveTick(7);
+
+        Vm.Dispose();
+        LiveTick(7);
+        Deriv.Win(0.09m, _time.GetUtcNow());
+
+        Assert.Single(Deriv.Orders);
+        Assert.Equal(ContractResult.Won, Assert.Single(_recorder.Records).Result);
+    }
+
+    // ---- tracking ---------------------------------------------------------------------------
+
+    [Fact]
+    public async Task Each_settled_Contract_is_recorded_and_counted()
+    {
+        await Running(setUp: vm => vm.WaitingTime = "1");
+
+        LiveTick(7);
+        Deriv.Win(0.09m, _time.GetUtcNow());
+        Pass(TimeSpan.FromMinutes(1));
+        LiveTick(7);
+        Deriv.Lose(_time.GetUtcNow());
+
+        Assert.Equal(1, Vm.Wins);
+        Assert.Equal(1, Vm.Losses);
+        Assert.Equal(-0.91m, Vm.NetProfit);
+        Assert.Equal("50%", Vm.WinRateText);
+        Assert.Equal([ContractResult.Lost, ContractResult.Won], Vm.Contracts.Select(c => c.Result));   // newest first
+        var won = _recorder.Records[0];
+        Assert.Equal(("DOT1", AccountKind.Demo, "R_100", ContractType.Differs, 7, 1, 1.00m, 1.09m, 0.09m),
+            (won.AccountId, won.AccountKind, won.Symbol, won.Type, won.Digit, won.Duration, won.Stake, won.Payout, won.Profit));
+    }
+
+    // ---- settings and Start -----------------------------------------------------------------
+
+    [Theory]
+    [InlineData("0", "1", WaitingUnit.Minutes)]
+    [InlineData("abc", "1", WaitingUnit.Minutes)]
+    [InlineData("1", "0.5", WaitingUnit.Minutes)]
+    [InlineData("1", "25", WaitingUnit.Hours)]
+    public async Task Invalid_settings_are_refused_before_Start(string stake, string waiting, WaitingUnit unit)
+    {
+        await Ready(SevenIsRareWithDouble());
+
+        Vm.BaseStake = stake;
+        Vm.WaitingTime = waiting;
+        Vm.WaitingUnit = unit;
+
+        Assert.False(Vm.CanStart);
+        Assert.NotEmpty(Vm.ValidationError);
+    }
+
+    [Fact]
+    public async Task Start_needs_Trade_Mode_on()
+    {
+        await Ready(SevenIsRareWithDouble());
+        Vm.BaseStake = "1";
+
+        _trade.ToggleCommand.Execute(null);
+
+        Assert.False(Vm.CanStart);
+    }
+
+    [Fact]
+    public async Task The_settings_are_remembered_for_the_next_window()
+    {
+        await Running(setUp: vm =>
+        {
+            vm.IsMatches = true;
+            vm.BaseStake = "2.50";
+            vm.WinCompounding = true;
+            vm.Duration = 3;
+            vm.WaitingTime = "4";
+            vm.WaitingUnit = WaitingUnit.Hours;
+            vm.LossLimitEnabled = false;
+            vm.LossLimit = "30";
+            vm.MinimumAbsence = 8;
+            vm.Strategy = StrategyKind.DigitDrought;
+            vm.AveragePeriod = 10;
+        });
+
+        using var next = NewWindow();
+
+        Assert.Equal((true, "2.50", true, 3, "4", WaitingUnit.Hours, false, "30", 8, StrategyKind.DigitDrought, 10),
+            (next.IsMatches, next.BaseStake, next.WinCompounding, next.Duration, next.WaitingTime, next.WaitingUnit,
+                next.LossLimitEnabled, next.LossLimit, next.MinimumAbsence, next.Strategy, next.AveragePeriod));
+    }
+
+    // ---- Digit Drought Strategy ---------------------------------------------------------------
+
+    /// <summary>
+    /// 7 never appears, so it is the Least Frequent Digit; the history ends with 4, 5 alternating, so at Average Period
+    /// 3 the Jump Volatility is Up +1 and Down −1 around whatever comes next.
+    /// </summary>
+    private static int[] SevenIsAbsentThenSteps() =>
+        [.. Enumerable.Repeat(Fillers, 20).SelectMany(d => d), 4, 5, 4, 5, 4, 5, 4, 5];
+
+    private Task RunningDrought(Action<StrategyViewModel>? setUp = null) => Running(SevenIsAbsentThenSteps(), vm =>
+    {
+        vm.Strategy = StrategyKind.DigitDrought;
+        vm.AveragePeriod = 3;
+        setUp?.Invoke(vm);
+    });
+
+    [Fact]
+    public async Task The_Digit_Drought_Strategy_buys_the_Least_Frequent_Digit_on_any_live_tick()
+    {
+        await RunningDrought();
+
+        LiveTick(4);   // newest 4, Up +1, Down −1: Jump Landings 5 and 3; 7 is free
+
+        Assert.Equal(new ContractOrder("R_100", ContractType.Differs, 7, 1, 1.00m), Assert.Single(Deriv.Orders));
+    }
+
+    [Fact]
+    public async Task The_Digit_Drought_Strategy_skips_a_tick_where_the_digit_is_a_Jump_Landing()
+    {
+        await RunningDrought();
+
+        LiveTick(6);   // 5 → 6 is +1: Up +1, Down −1, Jump Landings 7 and 5
+        Assert.Empty(Deriv.Orders);
+
+        LiveTick(5);   // 6 → 5 is −1: Jump Landings 6 and 4
+        Assert.Equal(7, Assert.Single(Deriv.Orders).Digit);
+    }
+
+    [Theory]
+    [InlineData(3, false)]   // Down: the newest three −1s → −1, so 8 − 1 = 7 is a Jump Landing
+    [InlineData(20, true)]   // Down: the fillers' −9s (9 → 0) pull it far below −1, so 7 is free
+    public async Task The_Digit_Drought_Strategy_uses_its_own_Average_Period(int period, bool buys)
+    {
+        await RunningDrought(vm => vm.AveragePeriod = period);
+
+        LiveTick(8);
+
+        Assert.Equal(buys ? 1 : 0, Deriv.Orders.Count);
+    }
+
+    [Fact]
+    public async Task The_Digit_Drought_Strategy_still_waits_the_Waiting_Time()
+    {
+        await RunningDrought(vm => vm.WaitingTime = "1");
+
+        LiveTick(4);
+        Deriv.Win(0.09m, _time.GetUtcNow());
+        LiveTick(5);
+        Assert.Single(Deriv.Orders);
+
+        Pass(TimeSpan.FromMinutes(1));
+        LiveTick(4);
+        Assert.Equal(2, Deriv.Orders.Count);
+    }
+
+    [Fact]
+    public async Task Each_record_names_the_Strategy_that_bought_it()
+    {
+        await RunningDrought();
+
+        LiveTick(4);
+        Deriv.Win(0.09m, _time.GetUtcNow());
+
+        Assert.Equal(StrategyKind.DigitDrought, Assert.Single(_recorder.Records).Strategy);
+        Assert.Equal(StrategyKind.DigitDrought, Assert.Single(Vm.Contracts).Strategy);
+    }
+
+    [Fact]
+    public async Task The_Strategy_cannot_be_changed_during_a_Strategy_Run()
+    {
+        await Running();
+
+        Vm.Strategy = StrategyKind.DigitDrought;
+
+        Assert.Equal(StrategyKind.Double, Vm.Strategy);
+    }
+}

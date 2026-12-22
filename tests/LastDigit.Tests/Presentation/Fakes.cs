@@ -89,6 +89,10 @@ internal sealed class FakeAppWindows : IAppWindows
     public int LoginShown { get; private set; }
 
     public void ShowLogin() => LoginShown++;
+
+    public int StrategyShown { get; private set; }
+
+    public void ShowStrategy() => StrategyShown++;
 }
 
 internal sealed class FakeClipboard : IClipboardService
@@ -144,5 +148,97 @@ internal sealed class FakeTickHistorySource : ITickHistorySource
     internal sealed record Request(Symbol Symbol, DateTimeOffset From, DateTimeOffset To, IProgress<int>? Progress, CancellationToken Token)
     {
         public TaskCompletionSource<IReadOnlyList<Tick>> Result { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    }
+}
+
+/// <summary>A trading gateway whose connection buys Contracts the test settles by hand.</summary>
+internal sealed class ScriptedGateway : ITradingGateway
+{
+    public ScriptedConnection? Latest { get; private set; }
+
+    public Uri SignInRedirect { get; } = new("http://localhost:53682/callback");
+
+    public Task<Login> SignInAsync(string appId, CancellationToken cancellationToken) =>
+        Task.FromResult(new Login(appId, "token", LoginMethod.Browser, null));
+
+    public Login UsePersonalToken(string appId, string token) => new(appId, token, LoginMethod.PersonalToken, null);
+
+    public Task<IReadOnlyList<Account>> GetAccountsAsync(Login login, CancellationToken cancellationToken) =>
+        Task.FromResult<IReadOnlyList<Account>>([]);
+
+    public Task<ITradeConnection> ConnectAsync(Login login, Account account, CancellationToken cancellationToken)
+    {
+        Latest = new ScriptedConnection(account);
+        return Task.FromResult<ITradeConnection>(Latest);
+    }
+}
+
+/// <summary>Records every <see cref="ContractOrder"/>; each stays open until the test settles it.</summary>
+internal sealed class ScriptedConnection(Account account) : ITradeConnection
+{
+    private readonly List<(ContractOrder Order, TaskCompletionSource<ContractOutcome> Outcome)> _orders = [];
+
+    public Account Account { get; } = account;
+
+    public IReadOnlyList<ContractOrder> Orders => [.. _orders.Select(o => o.Order)];
+
+    public bool IsDisposed { get; private set; }
+
+    public event EventHandler<decimal>? BalanceChanged;
+
+    public event EventHandler<LoginExpiredException>? LoginExpired;
+
+    public Task<ContractOutcome> BuyAsync(ContractOrder order, CancellationToken cancellationToken)
+    {
+        var outcome = new TaskCompletionSource<ContractOutcome>();
+        _orders.Add((order, outcome));
+        return outcome.Task;
+    }
+
+    /// <summary>Settles the newest Contract as won: Deriv pays the Stake plus <paramref name="profit"/>.</summary>
+    public void Win(decimal profit, DateTimeOffset at) => Settle(o => new ContractOutcome(
+        ContractResult.Won, o.Stake, o.Stake + profit, profit, 1000 + _orders.Count, at));
+
+    public void Lose(DateTimeOffset at) => Settle(o => new ContractOutcome(
+        ContractResult.Lost, o.Stake, 0m, -o.Stake, 1000 + _orders.Count, at));
+
+    public void Reject(string reason, DateTimeOffset at) => Settle(o => new ContractOutcome(
+        ContractResult.Rejected, o.Stake, null, 0m, null, at, reason));
+
+    public void Unknown(string reason, DateTimeOffset at) => Settle(o => new ContractOutcome(
+        ContractResult.Unknown, o.Stake, null, 0m, 1000 + _orders.Count, at, reason));
+
+    private void Settle(Func<ContractOrder, ContractOutcome> outcome)
+    {
+        var (order, pending) = _orders[^1];
+        pending.SetResult(outcome(order));
+    }
+
+    public void Expire() => LoginExpired?.Invoke(this, new LoginExpiredException("Deriv refused the Login (Token expired)."));
+
+    public void SendBalance(decimal balance) => BalanceChanged?.Invoke(this, balance);
+
+    public ValueTask DisposeAsync()
+    {
+        IsDisposed = true;
+        return ValueTask.CompletedTask;
+    }
+}
+
+/// <summary>Keeps the Contract records instead of writing a CSV file.</summary>
+internal sealed class MemoryRecorder : IContractRecorder
+{
+    public List<ContractRecord> Records { get; } = [];
+
+    public string Folder => "trades";
+
+    /// <summary>Throws on every record, like a recorder hitting an unexpected error.</summary>
+    public bool Fail { get; set; }
+
+    public void Record(ContractRecord record)
+    {
+        if (Fail)
+            throw new InvalidOperationException("Simulated recorder failure.");
+        Records.Add(record);
     }
 }

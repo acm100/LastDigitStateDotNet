@@ -43,6 +43,12 @@ public static class UiServiceCollectionExtensions
         services.AddSingleton<TradeModeViewModel>();
         services.AddTransient<LoginViewModel>();               // one per open login window; disposed when it closes
         services.AddTransient<LoginPage>();
+
+        // The Strategy: one view model per open window; every Contract also goes to the daily CSV beside the logs.
+        services.AddSingleton<IContractRecorder>(sp => new CsvContractRecorder(
+            CsvContractRecorder.DefaultFolder(), sp.GetRequiredService<ILogger<CsvContractRecorder>>()));
+        services.AddTransient<StrategyViewModel>();
+        services.AddTransient<StrategyPage>();
         return services;
     }
 }
