@@ -37,6 +37,8 @@ public partial class BarPage : ContentPage
 
     private void OnShowFrequencyHistoryClicked(object? sender, EventArgs e) => _viewModel.ShowFrequencyHistoryCommand.Execute(null);
 
+    private void OnShowJumpVolatilityClicked(object? sender, EventArgs e) => _viewModel.ShowJumpVolatilityCommand.Execute(null);
+
     private void OnShowLogClicked(object? sender, EventArgs e) => _viewModel.ShowLogCommand.Execute(null);
 
     private void OnExitClicked(object? sender, EventArgs e) => Application.Current?.Quit();

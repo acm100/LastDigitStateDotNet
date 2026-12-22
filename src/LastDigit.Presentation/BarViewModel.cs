@@ -111,6 +111,10 @@ public sealed partial class BarViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private void ShowFrequencyHistory() => _windows.ShowFrequencyHistory();
 
+    /// <summary>The button after it opens the Jump Volatility window.</summary>
+    [RelayCommand]
+    private void ShowJumpVolatility() => _windows.ShowJumpVolatility();
+
     [RelayCommand]
     private void SelectDigit(int digit)
     {

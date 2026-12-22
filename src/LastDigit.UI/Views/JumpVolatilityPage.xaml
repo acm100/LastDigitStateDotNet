@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!--
+  Jump Volatility: the average upward and downward Digit Jump over the bar's ticks and Timeline Length.
+  Its Timeline Length box is the bar's own (same value); the Average Period box belongs to this window.
+-->
+<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             xmlns:vm="clr-namespace:LastDigit.Presentation;assembly=LastDigit.Presentation"
+             xmlns:controls="clr-namespace:LastDigit.UI.Controls"
+             xmlns:ui="clr-namespace:LastDigit.UI"
+             x:Class="LastDigit.UI.Views.JumpVolatilityPage"
+             x:DataType="vm:JumpVolatilityViewModel"
+             Title="Jump Volatility"
+             BackgroundColor="{x:Static ui:Palette.Background}">
+
+    <Grid RowDefinitions="Auto,*" RowSpacing="8" Padding="10">
+
+        <HorizontalStackLayout Spacing="10">
+            <Picker WidthRequest="110"
+                    FontSize="12"
+                    VerticalOptions="Center"
+                    TextColor="{x:Static ui:Palette.Foreground}"
+                    BackgroundColor="{x:Static ui:Palette.CellBackground}"
+                    ItemsSource="{Binding Bar.TimelineLengths}"
+                    SelectedItem="{Binding Bar.SelectedTimelineLength}"
+                    ItemDisplayBinding="{Binding ., StringFormat='{0} ticks', x:DataType=x:Int32}" />
+            <!-- Average Period: how many newest jumps of each direction are averaged -->
+            <Picker WidthRequest="90"
+                    FontSize="12"
+                    VerticalOptions="Center"
+                    TextColor="{x:Static ui:Palette.Foreground}"
+                    BackgroundColor="{x:Static ui:Palette.CellBackground}"
+                    ItemsSource="{Binding Periods}"
+                    SelectedItem="{Binding SelectedPeriod}"
+                    ItemDisplayBinding="{Binding ., StringFormat='Avg. = {0}', x:DataType=x:Int32}" />
+            <Label FontSize="13" FontAttributes="Bold" VerticalOptions="Center" TextColor="{x:Static ui:Palette.Warm}"
+                   Text="{Binding LatestUp, StringFormat='up {0}'}" />
+            <Label FontSize="13" FontAttributes="Bold" VerticalOptions="Center" TextColor="{x:Static ui:Palette.Cool}"
+                   Text="{Binding LatestDown, StringFormat='down {0}'}" />
+            <Label Text="Average digit jump up (≥ 0) and down (≤ 0), rounded · oldest on the left, newest on the right"
+                   FontSize="12"
+                   VerticalOptions="Center"
+                   TextColor="{x:Static ui:Palette.Muted}" />
+        </HorizontalStackLayout>
+
+        <controls:JumpVolatilityView Grid.Row="1" Model="{Binding .}" />
+    </Grid>
+</ContentPage>

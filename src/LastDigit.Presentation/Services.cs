@@ -40,4 +40,6 @@ public interface IAppWindows
     void ShowDigitTimelines();
 
     void ShowFrequencyHistory();
+
+    void ShowJumpVolatility();
 }

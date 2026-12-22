@@ -24,7 +24,7 @@ public static class UiServiceCollectionExtensions
         services.AddSingleton(_ => new RollingLogFile(RollingLogFile.DefaultDirectory()));
         services.AddSingleton<ILoggerProvider, AppLoggerProvider>();
 
-        // Extra windows: log, Digit Timelines and Frequency History.
+        // Extra windows: log, Digit Timelines, Frequency History and Jump Volatility.
         services.AddSingleton<IClipboardService, ClipboardService>();
         services.AddSingleton<IFolderOpener, ShellFolderOpener>();
         services.AddSingleton<AppWindows>();
@@ -34,6 +34,8 @@ public static class UiServiceCollectionExtensions
         services.AddTransient<DigitTimelinesPage>();
         services.AddTransient<FrequencyHistoryViewModel>();   // one per open window; disposed when it closes
         services.AddTransient<FrequencyHistoryPage>();
+        services.AddTransient<JumpVolatilityViewModel>();     // one per open window; disposed when it closes
+        services.AddTransient<JumpVolatilityPage>();
         return services;
     }
 }

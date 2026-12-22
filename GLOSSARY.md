@@ -58,6 +58,18 @@ _Avoid_: Full history, archive, day buffer
 A separate view of the **Digit Frequency** of every digit 0–9, minute by minute, over the **Day History**: each minute's value is counted over the **Timeline Length** **Ticks** ending at that minute's last **Tick**, so it is recomputed whenever the **Timeline Length** changes. The **Selected Digit**'s line is emphasised.
 _Avoid_: Frequency chart, percentage graph, history window
 
+**Digit Jump**:
+A **Tick**'s **Last Digit** minus the previous **Tick**'s, from −9 to +9: 2 → 5 is a jump of +3, 5 → 3 a jump of −2, and a repeated digit a jump of 0.
+_Avoid_: Step, move, delta, change
+
+**Average Period**:
+How many of the newest **Digit Jumps** of each direction the **Jump Volatility** averages: 3, 5, 10 or 20, starting at 5.
+_Avoid_: Window, lookback, smoothing
+
+**Jump Volatility**:
+A separate view, over the same **Ticks** and **Timeline Length** as the **Timeline**, of two lines around zero at every **Tick**: above, the average of the newest **Average Period** **Digit Jumps** that are 0 or more; below, the average of the newest **Average Period** **Digit Jumps** that are 0 or less. A jump of 0 counts in both. Both averages are rounded to the nearest whole number, halves away from zero.
+_Avoid_: Volatility indicator, jump chart, ATR
+
 **Feed Status**:
 Whether **Ticks** are currently arriving from Deriv: live, waiting (connecting, loading, or quiet for too long), or down.
 _Avoid_: Connection state, health

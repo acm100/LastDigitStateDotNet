@@ -81,6 +81,10 @@ internal sealed class FakeAppWindows : IAppWindows
     public int FrequencyHistoryShown { get; private set; }
 
     public void ShowFrequencyHistory() => FrequencyHistoryShown++;
+
+    public int JumpVolatilityShown { get; private set; }
+
+    public void ShowJumpVolatility() => JumpVolatilityShown++;
 }
 
 internal sealed class FakeClipboard : IClipboardService
