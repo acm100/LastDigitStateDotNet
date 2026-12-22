@@ -2,7 +2,7 @@
 
 from decimal import Decimal
 
-from digitstudy.payouts import OFFERED, build_table, read_table
+from digitstudy.payouts import OFFERED, Source, build_table, read_table
 
 OLD_TRADES_HEADER = ("bought_at,settled_at,account,account_type,symbol,contract_type,digit,duration,stake,payout,profit,"
                      "result,contract_id,reason")                     # before the Strategy column
@@ -48,12 +48,12 @@ def test_payouts_from_won_contracts_come_first_and_the_export_fills_the_rest(tmp
 
     table = build_table(trades_folder=trades, root=research, symbol="R_100")
 
-    assert table.payouts[("Differs", 4, 1)] == (Decimal("1.10"), "trades")   # the newest won Contract
-    assert table.payouts[("Differs", 5, 1)] == (Decimal("1.09"), "export")   # a loss tells no payout
-    assert table.payouts[("Differs", 6, 1)] == (Decimal("1.09"), "export")   # R_50's payout is not R_100's
-    assert table.payouts[("Under", 7, 2)] == (Decimal("1.3612"), "trades")  # an older header still reads
+    assert table.payouts[("Differs", 4, 1)] == (Decimal("1.10"), Source.WON)   # the newest won Contract
+    assert table.payouts[("Differs", 5, 1)] == (Decimal("1.09"), Source.EXPORT)   # a loss tells no payout
+    assert table.payouts[("Differs", 6, 1)] == (Decimal("1.09"), Source.EXPORT)   # R_50's payout is not R_100's
+    assert table.payouts[("Under", 7, 2)] == (Decimal("1.3612"), Source.WON)  # an older header still reads
     assert table.missing == {}
-    assert read_table(research, "R_100") == table.payouts                    # written, and read back the same
+    assert read_table(research, "R_100") == table                            # written, and read back the same
 
 
 def test_a_Contract_without_a_price_is_listed_as_missing_with_Derivs_reason(tmp_path):
@@ -64,6 +64,7 @@ def test_a_Contract_without_a_price_is_listed_as_missing_with_Derivs_reason(tmp_
 
     assert table.missing == {("Matches", 3, 2): "Trading is suspended, try later."}
     assert ("Matches", 3, 2) not in table.payouts and len(table.payouts) == 75
+    assert read_table(research, "R_100") == table                            # the file lists it too, with the reason
 
 
 def test_without_an_export_every_Contract_not_traded_is_missing(tmp_path):

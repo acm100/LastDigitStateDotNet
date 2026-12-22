@@ -51,7 +51,7 @@ public sealed partial class PayoutTableExporter : ObservableObject, IDisposable
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "LastDigit", "research");
 
     /// <summary>Trade Mode is on a Demo Account and no export is running.</summary>
-    public bool CanExport => _trade.IsOn && _trade.ActiveAccount?.Kind == AccountKind.Demo && !IsExporting;
+    public bool CanExport => _trade.IsOnDemo && !IsExporting;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanExport))]
@@ -63,7 +63,8 @@ public sealed partial class PayoutTableExporter : ObservableObject, IDisposable
 
     /// <summary>
     /// Prices every Contract of <see cref="Contracts"/> on <paramref name="symbolCode"/> and writes them to
-    /// <c>payouts-export-{symbol}.csv</c> in <paramref name="folder"/>. Returns its path, or null when not allowed.
+    /// <c>payouts-export-{symbol}.csv</c> in <paramref name="folder"/>. Returns its path, or null when not allowed. It
+    /// stops, writing nothing, as soon as Trade Mode leaves the Demo Account, so no price is ever asked on a Real one.
     /// </summary>
     public async Task<string?> ExportAsync(string symbolCode, string folder, CancellationToken cancellationToken)
     {
@@ -77,6 +78,11 @@ public sealed partial class PayoutTableExporter : ObservableObject, IDisposable
             {
                 if (i > 0)
                     await Task.Delay(Spacing, _time, cancellationToken);
+                if (!_trade.IsOnDemo)
+                {
+                    Log.Stopped(_logger);
+                    return null;
+                }
                 ProgressText = $"{i + 1} of {Contracts.Count}";
                 var (type, digit, duration) = Contracts[i];
                 var quote = await _trade.QuoteAsync(new ContractOrder(symbolCode, type, digit, duration, Stake), cancellationToken);
@@ -100,7 +106,7 @@ public sealed partial class PayoutTableExporter : ObservableObject, IDisposable
 
     private void OnTradeChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName is nameof(TradeModeViewModel.IsOn) or nameof(TradeModeViewModel.ActiveAccount))
+        if (e.PropertyName is nameof(TradeModeViewModel.IsOnDemo))
             OnPropertyChanged(nameof(CanExport));
     }
 
@@ -108,19 +114,17 @@ public sealed partial class PayoutTableExporter : ObservableObject, IDisposable
         type.ToString(),
         digit.ToString(CultureInfo.InvariantCulture),
         duration.ToString(CultureInfo.InvariantCulture),
-        Money(Stake),
-        quote.AskPrice is { } ask ? Money(ask) : "",
-        quote.Payout is { } payout ? Money(payout) : "",
-        Quote(quote.Refusal ?? ""));
-
-    private static string Money(decimal value) => value.ToString("0.00##", CultureInfo.InvariantCulture);
-
-    private static string Quote(string value) =>
-        value.IndexOfAny([',', '"', '\n', '\r']) >= 0 ? "\"" + value.Replace("\"", "\"\"", StringComparison.Ordinal) + "\"" : value;
+        CsvText.Money(Stake),
+        quote.AskPrice is { } ask ? CsvText.Money(ask) : "",
+        quote.Payout is { } payout ? CsvText.Money(payout) : "",
+        CsvText.Field(quote.Refusal ?? ""));
 
     private static partial class Log
     {
         [LoggerMessage(Level = LogLevel.Information, Message = "Payout table: {Count} prices written to {Path}")]
         public static partial void Exported(ILogger logger, int count, string path);
+
+        [LoggerMessage(Level = LogLevel.Warning, Message = "Payout table: stopped, Trade Mode is no longer on a Demo Account; nothing written")]
+        public static partial void Stopped(ILogger logger);
     }
 }

@@ -13,6 +13,7 @@ public partial class BarPage : ContentPage
     private readonly TradeModeViewModel _trade;
     private readonly IScreenDock _dock;
     private readonly PayoutTableExporter _payouts;
+    private readonly string _exportPayoutsText;
 
     public BarPage(BarViewModel viewModel, TradeModeViewModel trade, IScreenDock dock, PayoutTableExporter payouts,
         ILogger<BarPage> logger)
@@ -23,6 +24,7 @@ public partial class BarPage : ContentPage
         _payouts = payouts;
         _logger = logger;
         InitializeComponent();
+        _exportPayoutsText = ExportPayoutsMenuItem.Text;   // "Export payout table (Demo)", as BarPage.xaml names it
         BindingContext = viewModel;
         TradeArea.BindingContext = trade;
         _payouts.PropertyChanged += (_, _) => Dispatcher.Dispatch(ShowPayoutExportState);
@@ -35,7 +37,7 @@ public partial class BarPage : ContentPage
         ExportPayoutsMenuItem.IsEnabled = _payouts.CanExport;
         ExportPayoutsMenuItem.Text = _payouts.IsExporting
             ? $"Exporting payout table… {_payouts.ProgressText}"
-            : "Export payout table (Demo)";
+            : _exportPayoutsText;
     }
 
     private async void OnExportPayoutTableClicked(object? sender, EventArgs e)

@@ -31,10 +31,10 @@ This downloads the 30 complete UTC days before today from Deriv's public API. It
 The study prices each simulated **Contract** at what 1.00 of **Stake** pays back on a win, for every digit **Contract** Deriv offers at 1 and 2 ticks (Differs and Matches 0–9, Over 0–8, Under 1–9: 76 in all). It takes these payouts from two sources, best first:
 
 1. **Your won Contracts:** the bar's contract CSVs (`%LOCALAPPDATA%\LastDigit\trades\contracts-*.csv`, older headers included). The newest won **Contract** of each kind on the symbol counts.
-2. **The Demo price export:** in the bar, log in to a Demo account, turn **Trade Mode** on and choose **Export payout table (Demo)** from the menu. The bar asks Deriv for a price on each of the 76 Contracts, at most one a second. It buys nothing. It writes `payouts-export-R_100.csv` to the research folder. No token, OTP or WebSocket URL goes into the file or the log.
+2. **The Demo price export:** in the bar, log in to a Demo account, turn **Trade Mode** on and choose **Export payout table (Demo)** from the menu. The bar asks Deriv for a price on each of the 76 Contracts, at most one a second, even those you have won (the merge prefers your won Contracts anyway). It stops, writing nothing, if **Trade Mode** leaves the **Demo Account**. It buys nothing. It writes `payouts-export-R_100.csv` to the research folder. No token, OTP or WebSocket URL goes into the file or the log.
 
 ```
 uv run digitstudy payouts --symbol R_100
 ```
 
-This merges both sources into `payouts-R_100.csv` in the research folder, with columns `contract_type`, `digit`, `duration`, `payout_per_stake` and `source` (`trades` or `export`). It prints the combinations still missing, with Deriv's reason when Deriv refused a price. `--trades` and `--root` change the folders.
+This merges both sources into `payouts-R_100.csv` in the research folder: one row per **Contract**, with columns `contract_type`, `digit`, `duration`, `payout_per_stake`, `source` (`won`, `export` or `missing`) and `missing_reason` (Deriv's reason when it refused a price, or that the bar hasn't exported yet). The command prints the same summary. `--trades` and `--root` change the folders.

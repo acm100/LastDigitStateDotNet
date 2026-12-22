@@ -109,11 +109,11 @@ public sealed record ContractOutcome(
     DateTimeOffset? SettledAt,
     string? Reason = null);
 
-/// <summary>The connection Trade Mode keeps to the Active Account. It reconnects on its own until disposed.</summary>
-/// <remarks>Events may be raised on any thread; consumers marshal to their own thread.</remarks>
 /// <summary>Deriv's price for a Contract: what it costs and what it pays if won; or why there is none.</summary>
 public sealed record PriceQuote(decimal? AskPrice, decimal? Payout, string? Refusal);
 
+/// <summary>The connection Trade Mode keeps to the Active Account. It reconnects on its own until disposed.</summary>
+/// <remarks>Events may be raised on any thread; consumers marshal to their own thread.</remarks>
 public interface ITradeConnection : IAsyncDisposable
 {
     /// <summary>The Active Account.</summary>

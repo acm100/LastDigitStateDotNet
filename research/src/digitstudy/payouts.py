@@ -7,9 +7,11 @@ price table the bar exports from Demo proposals. Anything neither names is liste
 from __future__ import annotations
 
 import csv
+import io
 from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
+from enum import StrEnum
 from pathlib import Path
 
 from digitstudy.collector import write_atomically, default_root
@@ -24,12 +26,19 @@ OFFERED: tuple[Key, ...] = tuple(
     for digit in digits
 )
 NOT_EXPORTED = "not exported from the bar yet"
-TABLE_HEADER = ("contract_type", "digit", "duration", "payout_per_stake", "source")
+TABLE_HEADER = ("contract_type", "digit", "duration", "payout_per_stake", "source", "missing_reason")
+
+
+class Source(StrEnum):
+    """Where a payout came from, best first."""
+    WON = "won"          # a won Contract in the bar's contract CSVs
+    EXPORT = "export"    # the bar's Demo price export
+    MISSING = "missing"  # neither: the table says why
 
 
 @dataclass(frozen=True)
 class PayoutTable:
-    payouts: dict[Key, tuple[Decimal, str]] = field(default_factory=dict)  # key -> (payout per 1.00, "trades"/"export")
+    payouts: dict[Key, tuple[Decimal, Source]] = field(default_factory=dict)  # key -> (payout per 1.00, source)
     missing: dict[Key, str] = field(default_factory=dict)  # key -> why there is no payout
 
 
@@ -53,22 +62,26 @@ def _key(row: dict[str, str]) -> Key | None:
     return key if key in OFFERED else None
 
 
-def from_trades(folder: Path, symbol: str) -> dict[Key, Decimal]:
+def _per_stake(row: dict[str, str]) -> Decimal | None:
+    stake, payout = _decimal(row.get("stake")), _decimal(row.get("payout"))
+    return payout / stake if stake and payout else None
+
+
+def from_won_contracts(folder: Path, symbol: str) -> dict[Key, Decimal]:
     """Payout per 1.00 of Stake from the newest won Contract of each kind on this symbol."""
     newest: dict[Key, tuple[datetime, Decimal]] = {}
     for path in sorted(folder.glob("contracts-*.csv")) if folder.is_dir() else []:
         with path.open(encoding="utf-8", newline="") as file:
             for row in csv.DictReader(file):
-                key = _key(row)
-                stake, payout = _decimal(row.get("stake")), _decimal(row.get("payout"))
-                if key is None or row.get("result") != "Won" or row.get("symbol") != symbol or not stake or not payout:
+                key, per_stake = _key(row), _per_stake(row)
+                if key is None or per_stake is None or row.get("result") != "Won" or row.get("symbol") != symbol:
                     continue
                 try:
                     bought_at = datetime.fromisoformat(row["bought_at"])
                 except (KeyError, TypeError, ValueError):
                     continue
                 if key not in newest or bought_at >= newest[key][0]:
-                    newest[key] = (bought_at, payout / stake)
+                    newest[key] = (bought_at, per_stake)
     return {key: per_stake for key, (_, per_stake) in newest.items()}
 
 
@@ -81,12 +94,11 @@ def from_export(root: Path, symbol: str) -> tuple[dict[Key, Decimal], dict[Key, 
         return prices, refusals
     with path.open(encoding="utf-8", newline="") as file:
         for row in csv.DictReader(file):
-            key = _key(row)
+            key, per_stake = _key(row), _per_stake(row)
             if key is None:
                 continue
-            stake, payout = _decimal(row.get("stake")), _decimal(row.get("payout"))
-            if stake and payout and not row.get("refusal"):
-                prices[key] = payout / stake
+            if per_stake is not None and not row.get("refusal"):
+                prices[key] = per_stake
             else:
                 refusals[key] = row.get("refusal") or "no price in the export"
     return prices, refusals
@@ -97,15 +109,15 @@ def table_path(root: Path, symbol: str) -> Path:
 
 
 def build_table(*, trades_folder: Path, root: Path, symbol: str) -> PayoutTable:
-    """Merge both sources, the contract CSVs first, and write the table beside the ticks."""
-    traded = from_trades(trades_folder, symbol)
+    """Merge both sources, won Contracts first, and write the table, missing combinations included, beside the ticks."""
+    won = from_won_contracts(trades_folder, symbol)
     exported, refusals = from_export(root, symbol)
     table = PayoutTable()
     for key in OFFERED:
-        if key in traded:
-            table.payouts[key] = (traded[key], "trades")
+        if key in won:
+            table.payouts[key] = (won[key], Source.WON)
         elif key in exported:
-            table.payouts[key] = (exported[key], "export")
+            table.payouts[key] = (exported[key], Source.EXPORT)
         else:
             table.missing[key] = refusals.get(key, NOT_EXPORTED)
     _write_table(table_path(root, symbol), table)
@@ -113,17 +125,29 @@ def build_table(*, trades_folder: Path, root: Path, symbol: str) -> PayoutTable:
 
 
 def _write_table(path: Path, table: PayoutTable) -> None:
-    lines = [",".join(TABLE_HEADER)]
-    for (kind, digit, duration), (per_stake, source) in table.payouts.items():
-        lines.append(f"{kind},{digit},{duration},{per_stake},{source}")
+    text = io.StringIO()
+    writer = csv.writer(text, lineterminator="\n")
+    writer.writerow(TABLE_HEADER)
+    for key in OFFERED:
+        if key in table.payouts:
+            per_stake, source = table.payouts[key]
+            writer.writerow((*key, per_stake, source, ""))
+        else:
+            writer.writerow((*key, "", Source.MISSING, table.missing[key]))
     path.parent.mkdir(parents=True, exist_ok=True)
-    write_atomically(path, "\n".join(lines) + "\n")
+    write_atomically(path, text.getvalue())
 
 
-def read_table(root: Path, symbol: str) -> dict[Key, tuple[Decimal, str]]:
-    """The merged table as build_table wrote it, for the gate and the backtests."""
+def read_table(root: Path, symbol: str) -> PayoutTable:
+    """The merged table as build_table wrote it: what the gate and the backtests price their Contracts at."""
+    table = PayoutTable()
     with table_path(root, symbol).open(encoding="utf-8", newline="") as file:
-        return {
-            (row["contract_type"], int(row["digit"]), int(row["duration"])): (Decimal(row["payout_per_stake"]), row["source"])
-            for row in csv.DictReader(file)
-        }
+        for row in csv.DictReader(file):
+            key = _key(row)
+            if key is None:
+                continue
+            if row["source"] == Source.MISSING:
+                table.missing[key] = row["missing_reason"]
+            else:
+                table.payouts[key] = (Decimal(row["payout_per_stake"]), Source(row["source"]))
+    return table

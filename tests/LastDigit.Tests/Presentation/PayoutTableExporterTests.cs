@@ -1,5 +1,6 @@
 using LastDigit.Core;
 using LastDigit.Presentation;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 
@@ -19,13 +20,14 @@ public sealed class PayoutTableExporterTests : IAsyncDisposable
     private readonly ScriptedGateway _gateway = new();
     private readonly TradeModeViewModel _trade;
     private readonly PayoutTableExporter _exporter;
+    private readonly WrittenLog _log = new();
     private readonly string _folder = Path.Combine(Path.GetTempPath(), "lastdigit-payouts-" + Guid.NewGuid().ToString("N"));
 
     public PayoutTableExporterTests()
     {
         _trade = new TradeModeViewModel(_gateway, new ImmediateDispatcher(), _time, new FakeAppWindows(),
             NullLogger<TradeModeViewModel>.Instance);
-        _exporter = new PayoutTableExporter(_trade, _time, NullLogger<PayoutTableExporter>.Instance);
+        _exporter = new PayoutTableExporter(_trade, _time, _log);
     }
 
     public async ValueTask DisposeAsync()
@@ -120,12 +122,54 @@ public sealed class PayoutTableExporterTests : IAsyncDisposable
     }
 
     [Fact]
-    public async Task The_file_holds_no_token()
+    public async Task It_stops_writing_nothing_when_Trade_Mode_leaves_the_Demo_Account_midway()
+    {
+        await TradeModeOn(Demo);
+        var demo = _gateway.Latest!;
+        var exporting = _exporter.ExportAsync("R_100", _folder, CancellationToken.None);
+        for (var second = 0; second < 5; second++)
+        {
+            await Task.Yield();
+            _time.Advance(TimeSpan.FromSeconds(1));
+        }
+
+        _trade.Stop();
+        await TradeModeOn(Real);
+        for (var second = 0; !exporting.IsCompleted && second < 600; second++)
+        {
+            await Task.Yield();
+            _time.Advance(TimeSpan.FromSeconds(1));
+        }
+
+        Assert.Null(await exporting);
+        Assert.Empty(_gateway.Latest!.Quoted);   // no price asked on the Real Account
+        Assert.InRange(demo.Quoted.Count, 1, 6);
+        Assert.False(Directory.Exists(_folder));
+        Assert.False(_exporter.IsExporting);
+    }
+
+    [Fact]
+    public async Task Neither_the_file_nor_the_log_holds_the_token()
     {
         await TradeModeOn(Demo);
 
         var path = await Export();
 
         Assert.DoesNotContain(Token, File.ReadAllText(path!), StringComparison.Ordinal);
+        Assert.NotEmpty(_log.Lines);
+        Assert.DoesNotContain(_log.Lines, line => line.Contains(Token, StringComparison.Ordinal));
+    }
+
+    /// <summary>Keeps every message the exporter logs, as written.</summary>
+    private sealed class WrittenLog : ILogger<PayoutTableExporter>
+    {
+        public List<string> Lines { get; } = [];
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter) => Lines.Add(formatter(state, exception));
     }
 }

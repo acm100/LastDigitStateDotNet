@@ -69,20 +69,28 @@ internal sealed partial class DerivTradeConnection : ITradeConnection
         ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
         if (DerivRequests.ToDerivContractType(order.Type) is not { } contractType)
             return new PriceQuote(null, null, $"The contract type {order.Type} is not supported.");
+        var (price, refusal) = await PriceAsync(order, contractType, cancellationToken).ConfigureAwait(false);
+        return price is null ? new PriceQuote(null, null, refusal) : new PriceQuote(price.AskPrice, price.Payout, null);
+    }
+
+    /// <summary>Deriv's proposal for <paramref name="order"/>, or why there is none (refused, or no answer).</summary>
+    private async Task<(ProposalMessage? Price, string? Refusal)> PriceAsync(ContractOrder order, string contractType,
+        CancellationToken cancellationToken)
+    {
         try
         {
             var reply = await RequestAsync(id => DerivRequests.DigitProposal(order.SymbolCode, contractType, order.Digit,
                 order.Duration, order.Stake, Account.Currency, id), cancellationToken).ConfigureAwait(false);
             return reply switch
             {
-                ProposalMessage price => new PriceQuote(price.AskPrice, price.Payout, null),
-                ErrorMessage refused => new PriceQuote(null, null, refused.Message),
-                _ => new PriceQuote(null, null, "Unexpected answer from Deriv."),
+                ProposalMessage price => (price, null),
+                ErrorMessage refused => (null, refused.Message),
+                _ => (null, "Unexpected answer from Deriv."),
             };
         }
         catch (Exception ex) when (ex is IOException or TimeoutException)
         {
-            return new PriceQuote(null, null, $"No price from Deriv: {ex.Message}");
+            return (null, $"No price from Deriv: {ex.Message}");
         }
     }
 
@@ -93,20 +101,11 @@ internal sealed partial class DerivTradeConnection : ITradeConnection
         if (DerivRequests.ToDerivContractType(order.Type) is not { } contractType)
             return Rejected(order, $"The contract type {order.Type} is not supported.");
 
-        DerivMessage reply;
-        try
-        {
-            reply = await RequestAsync(id => DerivRequests.DigitProposal(order.SymbolCode, contractType, order.Digit, order.Duration,
-                order.Stake, Account.Currency, id), cancellationToken).ConfigureAwait(false);
-        }
-        catch (Exception ex) when (ex is IOException or TimeoutException)
-        {
-            return Rejected(order, $"No price from Deriv: {ex.Message}");
-        }
-        if (reply is ErrorMessage refusedPrice)
-            return Rejected(order, refusedPrice.Message);
-        var proposal = (ProposalMessage)reply;
+        var (proposal, refusal) = await PriceAsync(order, contractType, cancellationToken).ConfigureAwait(false);
+        if (proposal is null)
+            return Rejected(order, refusal!);
 
+        DerivMessage reply;
         try
         {
             reply = await RequestAsync(id => DerivRequests.Buy(proposal.Id, proposal.AskPrice, id), cancellationToken).ConfigureAwait(false);

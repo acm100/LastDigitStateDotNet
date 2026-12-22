@@ -63,11 +63,16 @@ public sealed partial class TradeModeViewModel : ObservableObject, IAsyncDisposa
     }
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsOnDemo))]
     public partial bool IsOn { get; private set; }
 
     /// <summary>The Active Account, while Trade Mode is on.</summary>
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsOnDemo))]
     public partial Account? ActiveAccount { get; private set; }
+
+    /// <summary>Trade Mode is on a Demo Account, where nothing done costs real money.</summary>
+    public bool IsOnDemo => IsOn && ActiveAccount?.Kind == AccountKind.Demo;
 
     /// <summary>"DEMO 10,000.00 USD" while on; empty when off.</summary>
     [ObservableProperty]

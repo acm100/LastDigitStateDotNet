@@ -11,7 +11,7 @@ from typing import Any
 
 from digitstudy.collector import PAGE_SIZE, DerivError, Summary, collect, default_root
 from digitstudy.deriv import PUBLIC_ENDPOINT, PublicConnection
-from digitstudy.payouts import build_table, default_trades_folder, table_path
+from digitstudy.payouts import Source, build_table, default_trades_folder, table_path
 
 MAX_ATTEMPTS = 10
 
@@ -71,10 +71,11 @@ def main() -> None:
 def report_payouts(symbol: str, root: Path, trades: Path) -> None:
     table = build_table(trades_folder=trades, root=root, symbol=symbol)
     sources = [source for _, source in table.payouts.values()]
-    print(f"{len(table.payouts)} payouts for {symbol}: {sources.count('trades')} from won Contracts, "
-          f"{sources.count('export')} from the Demo export. Table: {table_path(root, symbol)}")
+    print(f"{len(table.payouts)} payouts for {symbol}: {sources.count(Source.WON)} from won Contracts, "
+          f"{sources.count(Source.EXPORT)} from the Demo export, {len(table.missing)} missing. "
+          f"Table: {table_path(root, symbol)}")
     for (kind, digit, duration), reason in table.missing.items():
-        print(f"  missing: {kind} {digit}, {duration} tick{'s' if duration > 1 else ''} ({reason})")
+        print(f"  missing: {kind} {digit}, Duration {duration} ({reason})")
 
 
 if __name__ == "__main__":
