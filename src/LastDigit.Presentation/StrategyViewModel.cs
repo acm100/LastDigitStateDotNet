@@ -1,0 +1,487 @@
+using System.Collections.ObjectModel;
+using System.ComponentModel;
+using System.Globalization;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using LastDigit.Core;
+using Microsoft.Extensions.Logging;
+
+namespace LastDigit.Presentation;
+
+public enum WaitingUnit
+{
+    Minutes,
+    Hours,
+}
+
+/// <summary>
+/// The Strategy window (docs/specs/strategy.md). While running, every live Tick of the bar's Tick Window is checked:
+/// once the Waiting Time has passed and no Contract is open, a Tick whose Last Digit is the Least Frequent Digit over the
+/// Timeline Length, while that digit has a Double within it, buys a Contract of the chosen type on that digit. It stops
+/// on Stop, when Trade Mode goes off, the Symbol changes, the feed is not live, the Loss Limit is reached, or the window
+/// closes. One instance per open window; <see cref="Dispose"/> it when the window closes. UI thread only.
+/// </summary>
+public sealed partial class StrategyViewModel : ObservableObject, IDisposable
+{
+    private static readonly TimeSpan MinWaitingTime = TimeSpan.FromMinutes(1);
+    private static readonly TimeSpan MaxWaitingTime = TimeSpan.FromHours(24);
+
+    private readonly BarViewModel _bar;
+    private readonly IContractRecorder _recorder;
+    private readonly ISettingsStore _settings;
+    private readonly IFolderOpener _folders;
+    private readonly TimeProvider _time;
+    private readonly ILogger<StrategyViewModel> _logger;
+
+    // State of the current Strategy Run.
+    private decimal _baseStake;
+    private TimeSpan _waitingTime;
+    private decimal? _lossLimit;
+    private decimal _nextStake;
+    private DateTimeOffset? _nextAllowedAt;   // null: no Contract yet in this Strategy Run
+    private bool _contractOpen;
+    private bool _disposed;
+    private string _runSymbol = "";           // the Symbol the Strategy Run started on
+
+    public StrategyViewModel(
+        BarViewModel bar,
+        TradeModeViewModel trade,
+        IContractRecorder recorder,
+        ISettingsStore settings,
+        IFolderOpener folders,
+        TimeProvider time,
+        ILogger<StrategyViewModel> logger)
+    {
+        _bar = bar;
+        Trade = trade;
+        _recorder = recorder;
+        _settings = settings;
+        _folders = folders;
+        _time = time;
+        _logger = logger;
+        RestoreSettings();
+        _bar.Timeline.Changed += OnTimelineChanged;
+        _bar.PropertyChanged += OnBarChanged;
+        Trade.PropertyChanged += OnTradeChanged;
+        Validate();
+    }
+
+    /// <summary>Trade Mode, for the Active Account's badge.</summary>
+    public TradeModeViewModel Trade { get; }
+
+    public bool IsTradeModeOff => !Trade.IsOn;
+
+    public IReadOnlyList<int> Durations { get; } = [.. Enumerable.Range(1, 10)];
+
+    public IReadOnlyList<WaitingUnit> WaitingUnits { get; } = [WaitingUnit.Minutes, WaitingUnit.Hours];
+
+    // ---- settings -------------------------------------------------------------------------------
+
+    /// <summary>The Differs/Matches toggle: true buys Matches.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ContractTypeText))]
+    public partial bool IsMatches { get; set; }
+
+    public string ContractTypeText => IsMatches ? "Matches" : "Differs";
+
+    [ObservableProperty]
+    public partial string BaseStake { get; set; } = "1.00";
+
+    [ObservableProperty]
+    public partial bool WinCompounding { get; set; }
+
+    [ObservableProperty]
+    public partial int Duration { get; set; } = 1;
+
+    [ObservableProperty]
+    public partial string WaitingTime { get; set; } = "5";
+
+    [ObservableProperty]
+    public partial WaitingUnit WaitingUnit { get; set; } = WaitingUnit.Minutes;
+
+    [ObservableProperty]
+    public partial bool LossLimitEnabled { get; set; } = true;
+
+    [ObservableProperty]
+    public partial string LossLimit { get; set; } = "10.00";
+
+    /// <summary>Why the settings can't be used; empty when they can.</summary>
+    [ObservableProperty]
+    public partial string ValidationError { get; private set; } = "";
+
+    // ---- state ------------------------------------------------------------------------------------
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanStart), nameof(AreSettingsEditable))]
+    public partial bool IsRunning { get; private set; }
+
+    public bool AreSettingsEditable => !IsRunning;
+
+    public bool CanStart => !IsRunning && Trade.IsOn && _bar.Status == FeedStatus.Live && ValidationError.Length == 0;
+
+    /// <summary>What the Strategy is doing, in a few words.</summary>
+    [ObservableProperty]
+    public partial string StateText { get; private set; } = "Stopped";
+
+    /// <summary>Why the last Strategy Run stopped; empty while running or before the first.</summary>
+    [ObservableProperty]
+    public partial string StopReason { get; private set; } = "";
+
+    // ---- results of the Strategy Run -----------------------------------------------------------
+
+    [ObservableProperty]
+    public partial int Wins { get; private set; }
+
+    [ObservableProperty]
+    public partial int Losses { get; private set; }
+
+    [ObservableProperty]
+    public partial int Rejections { get; private set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(NetProfitText))]
+    public partial decimal NetProfit { get; private set; }
+
+    public string NetProfitText => (NetProfit >= 0 ? "+" : "−") + Math.Abs(NetProfit).ToString("0.00", CultureInfo.InvariantCulture);
+
+    [ObservableProperty]
+    public partial string WinRateText { get; private set; } = "—";
+
+    /// <summary>The Stake the next Contract will use.</summary>
+    [ObservableProperty]
+    public partial string NextStakeText { get; private set; } = "";
+
+    /// <summary>This Strategy Run's Contracts, newest first.</summary>
+    public ObservableCollection<ContractRecord> Contracts { get; } = [];
+
+    // ---- commands -----------------------------------------------------------------------------
+
+    [RelayCommand]
+    private void Start()
+    {
+        Validate();
+        if (!CanStart)
+            return;
+        SaveSettings();
+        Wins = Losses = Rejections = 0;
+        NetProfit = 0;
+        WinRateText = "—";
+        Contracts.Clear();
+        _nextStake = _baseStake;
+        _nextAllowedAt = null;   // the first Contract need not wait
+        StopReason = "";
+        _runSymbol = _bar.SelectedSymbol.Code;
+        IsRunning = true;
+        UpdateState();
+        Log.Started(_logger, ContractTypeText, _baseStake, Duration, _waitingTime, _lossLimit, WinCompounding,
+            Trade.ActiveAccount?.Id ?? "", _bar.SelectedSymbol.Code);
+    }
+
+    [RelayCommand]
+    private void Stop() => StopRun("Stopped by you.");
+
+    /// <summary>The Differs half of the toggle.</summary>
+    [RelayCommand]
+    private void ChooseDiffers()
+    {
+        if (!IsRunning)
+            IsMatches = false;
+    }
+
+    /// <summary>The Matches half of the toggle.</summary>
+    [RelayCommand]
+    private void ChooseMatches()
+    {
+        if (!IsRunning)
+            IsMatches = true;
+    }
+
+    [RelayCommand]
+    private void OpenFolder()
+    {
+        try
+        {
+            _folders.Open(_recorder.Folder);
+        }
+        catch (Exception ex)
+        {
+            Log.OpenFolderFailed(_logger, ex);
+        }
+    }
+
+    public void Dispose()
+    {
+        if (_disposed)
+            return;
+        StopRun("The Strategy window was closed.");
+        _disposed = true;
+        _bar.Timeline.Changed -= OnTimelineChanged;
+        _bar.PropertyChanged -= OnBarChanged;
+        Trade.PropertyChanged -= OnTradeChanged;
+    }
+
+    // ---- reacting to the bar, Trade Mode and the settings ----------------------------------------
+
+    partial void OnIsMatchesChanged(bool value) => Validate();
+    partial void OnBaseStakeChanged(string value) => Validate();
+    partial void OnWaitingTimeChanged(string value) => Validate();
+    partial void OnWaitingUnitChanged(WaitingUnit value) => Validate();
+    partial void OnLossLimitEnabledChanged(bool value) => Validate();
+    partial void OnLossLimitChanged(string value) => Validate();
+    partial void OnDurationChanged(int value) => Validate();
+
+    private void OnTradeChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName != nameof(TradeModeViewModel.IsOn))
+            return;
+        if (!Trade.IsOn)
+            StopRun("Trade Mode was switched off.");
+        OnPropertyChanged(nameof(CanStart));
+        OnPropertyChanged(nameof(IsTradeModeOff));
+    }
+
+    private void OnBarChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        switch (e.PropertyName)
+        {
+            case nameof(BarViewModel.SelectedSymbol):
+                StopRun("The Volatility index was switched.");
+                break;
+            case nameof(BarViewModel.Status):
+                if (_bar.Status != FeedStatus.Live)
+                    StopRun(NotLiveReason());
+                OnPropertyChanged(nameof(CanStart));
+                break;
+        }
+    }
+
+    /// <summary>A new Tick was appended to the Tick Window: the moment to check the trigger.</summary>
+    private void OnTimelineChanged(object? sender, TimelineChangeKind kind)
+    {
+        if (kind != TimelineChangeKind.Appended || !IsRunning)
+            return;
+        if (_bar.Status != FeedStatus.Live)
+        {
+            StopRun(NotLiveReason());
+            return;
+        }
+        UpdateState();
+        if (_contractOpen || !Trade.IsOn || _nextAllowedAt is { } at && _time.GetUtcNow() < at)
+            return;
+
+        var ticks = _bar.Timeline.Ticks;
+        if (ticks.Count == 0)
+            return;
+        var newest = Math.Min(_bar.SelectedTimelineLength, ticks.Count);
+        var digit = LeastFrequentDigit(ticks, newest);
+        if (ticks[^1].LastDigit != digit || !HasDouble(ticks, newest, digit))
+            return;
+
+        _ = BuyAsync(new ContractOrder(_bar.SelectedSymbol.Code, IsMatches ? ContractType.Matches : ContractType.Differs, digit, Duration,
+            _nextStake));
+    }
+
+    // ---- buying ---------------------------------------------------------------------------------
+
+    private async Task BuyAsync(ContractOrder order)
+    {
+        var account = Trade.ActiveAccount!;
+        var boughtAt = _time.GetUtcNow();
+        _contractOpen = true;
+        UpdateState();
+        Log.Buying(_logger, order.Type, order.Digit, order.Duration, order.Stake);
+
+        ContractOutcome outcome;
+        try
+        {
+            outcome = await Trade.BuyAsync(order, CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            outcome = new ContractOutcome(ContractResult.Unknown, order.Stake, null, 0m, null, _time.GetUtcNow(), ex.Message);
+        }
+
+        var record = new ContractRecord(boughtAt, outcome.SettledAt, account.Id, account.Kind, order.SymbolCode, order.Type, order.Digit,
+            order.Duration, outcome.Stake, outcome.Payout, outcome.Profit, outcome.Result, outcome.ContractId, outcome.Reason);
+        _recorder.Record(record);
+        Log.Recorded(_logger, record.Result, record.Type, record.Digit, record.Stake, record.Profit, record.ContractId, record.Reason ?? "");
+
+        _contractOpen = false;
+        Contracts.Insert(0, record);
+        switch (outcome.Result)
+        {
+            case ContractResult.Won:
+                Wins++;
+                break;
+            case ContractResult.Lost:
+                Losses++;
+                break;
+            default:
+                Rejections++;
+                break;
+        }
+        NetProfit += outcome.Profit;
+        WinRateText = Wins + Losses == 0 ? "—" : $"{100.0 * Wins / (Wins + Losses):0}%";
+
+        // Win Compounding grows the Stake by the win's profit, in whole cents; anything else goes back to the Base Stake.
+        _nextStake = outcome.Result == ContractResult.Won && WinCompounding
+            ? Cents(outcome.Stake + outcome.Profit)
+            : _baseStake;
+        _nextAllowedAt = (outcome.SettledAt ?? _time.GetUtcNow()) + _waitingTime;
+        if (outcome.SettledAt is { } settledAt && settledAt < _time.GetUtcNow() - TimeSpan.FromMinutes(1))
+            _nextAllowedAt = _time.GetUtcNow() + _waitingTime;   // a settle time far in the past (clock skew): count from now
+
+        if (IsRunning && _lossLimit is { } limit && NetProfit <= -limit)
+            StopRun($"The Loss Limit of {limit.ToString("0.00", CultureInfo.InvariantCulture)} was reached (net {NetProfitText}).");
+        UpdateState();
+    }
+
+    /// <summary>The digit with the fewest of the newest <paramref name="newest"/> Ticks; the smallest on a tie.</summary>
+    private static int LeastFrequentDigit(IReadOnlyList<Tick> ticks, int newest)
+    {
+        var counts = new int[10];
+        for (var i = ticks.Count - newest; i < ticks.Count; i++)
+            counts[ticks[i].LastDigit]++;
+        var least = 0;
+        for (var d = 1; d < 10; d++)
+        {
+            if (counts[d] < counts[least])
+                least = d;
+        }
+        return least;
+    }
+
+    /// <summary>Whether two consecutive Ticks among the newest <paramref name="newest"/> both end in <paramref name="digit"/>.</summary>
+    private static bool HasDouble(IReadOnlyList<Tick> ticks, int newest, int digit)
+    {
+        for (var i = ticks.Count - newest + 1; i < ticks.Count; i++)
+        {
+            if (ticks[i].LastDigit == digit && ticks[i - 1].LastDigit == digit)
+                return true;
+        }
+        return false;
+    }
+
+    // ---- helpers ----------------------------------------------------------------------------
+
+    /// <summary>A symbol switch makes the feed wait for the new history before the bar announces the new symbol.</summary>
+    private string NotLiveReason() => _bar.SelectedSymbol.Code != _runSymbol
+        ? "The Volatility index was switched."
+        : "The feed is not live.";
+
+    private void StopRun(string reason)
+    {
+        if (!IsRunning)
+            return;
+        IsRunning = false;
+        StopReason = reason;
+        UpdateState();
+        Log.Stopped(_logger, reason);
+    }
+
+    private void UpdateState()
+    {
+        NextStakeText = IsRunning ? _nextStake.ToString("0.00", CultureInfo.InvariantCulture) : "";
+        if (!IsRunning)
+        {
+            StateText = _contractOpen ? "Stopped · a Contract is still open" : "Stopped";
+            return;
+        }
+        if (_contractOpen)
+        {
+            StateText = "Contract open";
+            return;
+        }
+        var now = _time.GetUtcNow();
+        StateText = _nextAllowedAt is { } at && now < at
+            ? $"Waiting until {at.ToLocalTime():HH:mm:ss}"
+            : "Watching for the Least Frequent Digit";
+    }
+
+    private void Validate()
+    {
+        var error = "";
+        if (!TryParseAmount(BaseStake, out var stake) || stake <= 0)
+            error = "Enter a Base Stake above 0.";
+        else if (Cents(stake) != stake)
+            error = "The Base Stake can have at most two decimals.";
+        else if (!TryParseAmount(WaitingTime, out var waiting) || waiting <= 0)
+            error = "Enter a Waiting Time.";
+        else if (WaitingSpan(waiting) is var span && (span < MinWaitingTime || span > MaxWaitingTime))
+            error = "The Waiting Time must be from 1 minute to 24 hours.";
+        else if (Duration is < 1 or > 10)
+            error = "The Duration must be from 1 to 10 ticks.";
+        else if (LossLimitEnabled && (!TryParseAmount(LossLimit, out var limit) || limit <= 0))
+            error = "Enter a Loss Limit above 0, or switch it off.";
+
+        if (error.Length == 0)
+        {
+            _baseStake = stake;
+            TryParseAmount(WaitingTime, out var value);
+            _waitingTime = WaitingSpan(value);
+            _lossLimit = LossLimitEnabled && TryParseAmount(LossLimit, out var l) ? l : null;
+        }
+        ValidationError = error;
+        OnPropertyChanged(nameof(CanStart));
+    }
+
+    private TimeSpan WaitingSpan(decimal value)
+    {
+        var minutes = (double)value * (WaitingUnit == WaitingUnit.Hours ? 60 : 1);
+        return minutes > MaxWaitingTime.TotalMinutes * 2 ? MaxWaitingTime * 2 : TimeSpan.FromMinutes(minutes);
+    }
+
+    /// <summary>Accepts a dot or a comma as decimal separator, whatever the system's culture.</summary>
+    private static bool TryParseAmount(string text, out decimal value) =>
+        decimal.TryParse(text?.Trim().Replace(',', '.'), NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out value);
+
+    private static decimal Cents(decimal value) => Math.Floor(value * 100m) / 100m;
+
+    private void RestoreSettings()
+    {
+        IsMatches = _settings.GetString(SettingKeys.StrategyType) == nameof(ContractType.Matches);
+        BaseStake = _settings.GetString(SettingKeys.StrategyBaseStake) ?? BaseStake;
+        WinCompounding = _settings.GetString(SettingKeys.StrategyWinCompounding) == "true";
+        if (int.TryParse(_settings.GetString(SettingKeys.StrategyDuration), CultureInfo.InvariantCulture, out var duration))
+            Duration = duration;
+        WaitingTime = _settings.GetString(SettingKeys.StrategyWaitingTime) ?? WaitingTime;
+        if (Enum.TryParse<WaitingUnit>(_settings.GetString(SettingKeys.StrategyWaitingUnit), out var unit))
+            WaitingUnit = unit;
+        LossLimitEnabled = _settings.GetString(SettingKeys.StrategyLossLimitEnabled) != "false";
+        LossLimit = _settings.GetString(SettingKeys.StrategyLossLimit) ?? LossLimit;
+    }
+
+    private void SaveSettings()
+    {
+        _settings.SetString(SettingKeys.StrategyType, IsMatches ? nameof(ContractType.Matches) : nameof(ContractType.Differs));
+        _settings.SetString(SettingKeys.StrategyBaseStake, BaseStake.Trim());
+        _settings.SetString(SettingKeys.StrategyWinCompounding, WinCompounding ? "true" : "false");
+        _settings.SetString(SettingKeys.StrategyDuration, Duration.ToString(CultureInfo.InvariantCulture));
+        _settings.SetString(SettingKeys.StrategyWaitingTime, WaitingTime.Trim());
+        _settings.SetString(SettingKeys.StrategyWaitingUnit, WaitingUnit.ToString());
+        _settings.SetString(SettingKeys.StrategyLossLimitEnabled, LossLimitEnabled ? "true" : "false");
+        _settings.SetString(SettingKeys.StrategyLossLimit, LossLimit.Trim());
+    }
+
+    private static partial class Log
+    {
+        [LoggerMessage(Level = LogLevel.Information,
+            Message = "Strategy started: {Type}, stake {Stake}, {Duration}t, waiting {Waiting}, loss limit {LossLimit}, compounding {Compounding}, account {Account}, {Symbol}")]
+        public static partial void Started(ILogger logger, string type, decimal stake, int duration, TimeSpan waiting, decimal? lossLimit,
+            bool compounding, string account, string symbol);
+
+        [LoggerMessage(Level = LogLevel.Information, Message = "Strategy buying {Type} {Digit} for {Duration}t, stake {Stake}")]
+        public static partial void Buying(ILogger logger, ContractType type, int digit, int duration, decimal stake);
+
+        [LoggerMessage(Level = LogLevel.Information,
+            Message = "Contract {Result}: {Type} {Digit}, stake {Stake}, profit {Profit}, id {ContractId} {Reason}")]
+        public static partial void Recorded(ILogger logger, ContractResult result, ContractType type, int digit, decimal stake,
+            decimal profit, long? contractId, string reason);
+
+        [LoggerMessage(Level = LogLevel.Information, Message = "Strategy stopped: {Reason}")]
+        public static partial void Stopped(ILogger logger, string reason);
+
+        [LoggerMessage(Level = LogLevel.Warning, Message = "Opening the trades folder failed")]
+        public static partial void OpenFolderFailed(ILogger logger, Exception exception);
+    }
+}

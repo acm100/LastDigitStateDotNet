@@ -1,0 +1,163 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!--
+  The Strategy (docs/specs/strategy.md): settings, Start/Stop, the Strategy Run's results and its Contracts.
+  The Active Account's badge is always on top, red for a Real Account.
+-->
+<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             xmlns:vm="clr-namespace:LastDigit.Presentation;assembly=LastDigit.Presentation"
+             xmlns:ui="clr-namespace:LastDigit.UI"
+             x:Class="LastDigit.UI.Views.StrategyPage"
+             x:DataType="vm:StrategyViewModel"
+             Title="Strategy"
+             BackgroundColor="{x:Static ui:Palette.Background}">
+
+    <ContentPage.Resources>
+        <Style TargetType="Label">
+            <Setter Property="FontSize" Value="13" />
+            <Setter Property="TextColor" Value="{x:Static ui:Palette.Foreground}" />
+            <Setter Property="VerticalOptions" Value="Center" />
+        </Style>
+        <Style TargetType="Button">
+            <Setter Property="FontSize" Value="13" />
+            <Setter Property="CornerRadius" Value="4" />
+            <Setter Property="Padding" Value="14,6" />
+            <Setter Property="TextColor" Value="{x:Static ui:Palette.Foreground}" />
+            <Setter Property="BackgroundColor" Value="{x:Static ui:Palette.CellBackground}" />
+        </Style>
+        <Style TargetType="Entry">
+            <Setter Property="FontSize" Value="13" />
+            <Setter Property="TextColor" Value="{x:Static ui:Palette.Foreground}" />
+            <Setter Property="BackgroundColor" Value="{x:Static ui:Palette.CellBackground}" />
+        </Style>
+        <Style TargetType="Picker">
+            <Setter Property="FontSize" Value="13" />
+            <Setter Property="TextColor" Value="{x:Static ui:Palette.Foreground}" />
+            <Setter Property="BackgroundColor" Value="{x:Static ui:Palette.CellBackground}" />
+        </Style>
+    </ContentPage.Resources>
+
+    <Grid RowDefinitions="Auto,Auto,Auto,Auto,*" RowSpacing="12" Padding="16">
+
+        <!-- Active Account and what the Strategy is doing -->
+        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
+            <Border Padding="10,4" StrokeThickness="0" StrokeShape="RoundRectangle 4"
+                    BackgroundColor="{x:Static ui:Palette.CellBackground}"
+                    IsVisible="{Binding Trade.IsOn}">
+                <Border.Triggers>
+                    <DataTrigger TargetType="Border" Binding="{Binding Trade.IsReal}" Value="True">
+                        <Setter Property="BackgroundColor" Value="{x:Static ui:Palette.Down}" />
+                    </DataTrigger>
+                </Border.Triggers>
+                <Label Text="{Binding Trade.Badge}" FontAttributes="Bold" />
+            </Border>
+            <Label Text="Trade Mode is off: switch it on with $ on the bar." TextColor="{x:Static ui:Palette.Waiting}"
+                   IsVisible="{Binding IsTradeModeOff}" />
+            <Label Grid.Column="1" Text="{Binding StateText}" TextColor="{x:Static ui:Palette.Muted}" HorizontalOptions="End" />
+        </Grid>
+
+        <!-- Settings (locked while running) -->
+        <Grid Grid.Row="1" ColumnDefinitions="150,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto" RowSpacing="8" ColumnSpacing="10"
+              IsEnabled="{Binding AreSettingsEditable}">
+            <Label Text="Contract" />
+            <HorizontalStackLayout Grid.Column="1" Spacing="0">
+                <Button Text="Differs" CornerRadius="0" Command="{Binding ChooseDiffersCommand}"
+                        BackgroundColor="{x:Static ui:Palette.Accent}" TextColor="{x:Static ui:Palette.Background}">
+                    <Button.Triggers>
+                        <DataTrigger TargetType="Button" Binding="{Binding IsMatches}" Value="True">
+                            <Setter Property="BackgroundColor" Value="{x:Static ui:Palette.CellBackground}" />
+                            <Setter Property="TextColor" Value="{x:Static ui:Palette.Foreground}" />
+                        </DataTrigger>
+                    </Button.Triggers>
+                </Button>
+                <Button Text="Matches" CornerRadius="0" Command="{Binding ChooseMatchesCommand}">
+                    <Button.Triggers>
+                        <DataTrigger TargetType="Button" Binding="{Binding IsMatches}" Value="True">
+                            <Setter Property="BackgroundColor" Value="{x:Static ui:Palette.Accent}" />
+                            <Setter Property="TextColor" Value="{x:Static ui:Palette.Background}" />
+                        </DataTrigger>
+                    </Button.Triggers>
+                </Button>
+            </HorizontalStackLayout>
+
+            <Label Grid.Row="1" Text="Base stake" />
+            <Entry Grid.Row="1" Grid.Column="1" Text="{Binding BaseStake}" WidthRequest="120" HorizontalOptions="Start" Keyboard="Numeric" />
+
+            <Label Grid.Row="2" Text="Win compounding" />
+            <HorizontalStackLayout Grid.Row="2" Grid.Column="1" Spacing="6">
+                <CheckBox IsChecked="{Binding WinCompounding}" Color="{x:Static ui:Palette.Accent}" VerticalOptions="Center" />
+                <Label Text="Add each win's profit to the next stake (back to the base stake after a loss)"
+                       TextColor="{x:Static ui:Palette.Muted}" />
+            </HorizontalStackLayout>
+
+            <Label Grid.Row="3" Text="Duration" />
+            <Picker Grid.Row="3" Grid.Column="1" WidthRequest="120" HorizontalOptions="Start"
+                    ItemsSource="{Binding Durations}" SelectedItem="{Binding Duration}"
+                    ItemDisplayBinding="{Binding ., StringFormat='{0} ticks', x:DataType=x:Int32}" />
+
+            <Label Grid.Row="4" Text="Waiting time" />
+            <HorizontalStackLayout Grid.Row="4" Grid.Column="1" Spacing="8">
+                <Entry Text="{Binding WaitingTime}" WidthRequest="80" Keyboard="Numeric" />
+                <Picker WidthRequest="110" ItemsSource="{Binding WaitingUnits}" SelectedItem="{Binding WaitingUnit}" />
+                <Label Text="after each Contract settles" TextColor="{x:Static ui:Palette.Muted}" />
+            </HorizontalStackLayout>
+
+            <Label Grid.Row="5" Text="Loss limit" />
+            <HorizontalStackLayout Grid.Row="5" Grid.Column="1" Spacing="6">
+                <CheckBox IsChecked="{Binding LossLimitEnabled}" Color="{x:Static ui:Palette.Accent}" VerticalOptions="Center" />
+                <Entry Text="{Binding LossLimit}" WidthRequest="100" Keyboard="Numeric" IsEnabled="{Binding LossLimitEnabled}" />
+                <Label Text="stop when the run's net loss reaches this" TextColor="{x:Static ui:Palette.Muted}" />
+            </HorizontalStackLayout>
+        </Grid>
+
+        <!-- Start / Stop, and why it can't start or why it stopped -->
+        <VerticalStackLayout Grid.Row="2" Spacing="6">
+            <HorizontalStackLayout Spacing="10">
+                <Button Text="Start" IsEnabled="{Binding CanStart}" Command="{Binding StartCommand}"
+                        BackgroundColor="{x:Static ui:Palette.Accent}" TextColor="{x:Static ui:Palette.Background}" />
+                <Button Text="Stop" IsEnabled="{Binding IsRunning}" Command="{Binding StopCommand}" />
+                <Button Text="Open folder" Command="{Binding OpenFolderCommand}" ToolTipProperties.Text="The daily CSV files of all Contracts" />
+            </HorizontalStackLayout>
+            <Label Text="{Binding ValidationError}" TextColor="{x:Static ui:Palette.Down}" />
+            <Label Text="{Binding StopReason}" TextColor="{x:Static ui:Palette.Muted}" />
+        </VerticalStackLayout>
+
+        <!-- Results of the Strategy Run -->
+        <HorizontalStackLayout Grid.Row="3" Spacing="18">
+            <Label Text="{Binding Wins, StringFormat='Wins {0}'}" TextColor="{x:Static ui:Palette.Live}" FontAttributes="Bold" />
+            <Label Text="{Binding Losses, StringFormat='Losses {0}'}" TextColor="{x:Static ui:Palette.Down}" FontAttributes="Bold" />
+            <Label Text="{Binding Rejections, StringFormat='Rejected {0}'}" TextColor="{x:Static ui:Palette.Muted}" />
+            <Label Text="{Binding WinRateText, StringFormat='Win rate {0}'}" />
+            <Label Text="{Binding NetProfitText, StringFormat='Net {0}'}" FontAttributes="Bold" />
+            <Label Text="{Binding NextStakeText, StringFormat='Next stake {0}'}" TextColor="{x:Static ui:Palette.Muted}" />
+        </HorizontalStackLayout>
+
+        <!-- This run's Contracts, newest first -->
+        <ScrollView Grid.Row="4">
+            <VerticalStackLayout Spacing="2" BindableLayout.ItemsSource="{Binding Contracts}">
+                <BindableLayout.ItemTemplate>
+                    <DataTemplate x:DataType="vm:ContractRecord">
+                        <Grid ColumnDefinitions="80,130,70,80,70,*" ColumnSpacing="8" Padding="8,4"
+                              BackgroundColor="{x:Static ui:Palette.CellBackground}">
+                            <Label Text="{Binding TimeText}" TextColor="{x:Static ui:Palette.Muted}" />
+                            <Label Grid.Column="1" Text="{Binding ContractText}" />
+                            <Label Grid.Column="2" Text="{Binding StakeText}" />
+                            <Label Grid.Column="3" Text="{Binding Result}" FontAttributes="Bold" TextColor="{x:Static ui:Palette.Muted}">
+                                <Label.Triggers>
+                                    <DataTrigger TargetType="Label" Binding="{Binding IsWin}" Value="True">
+                                        <Setter Property="TextColor" Value="{x:Static ui:Palette.Live}" />
+                                    </DataTrigger>
+                                    <DataTrigger TargetType="Label" Binding="{Binding IsLoss}" Value="True">
+                                        <Setter Property="TextColor" Value="{x:Static ui:Palette.Down}" />
+                                    </DataTrigger>
+                                </Label.Triggers>
+                            </Label>
+                            <Label Grid.Column="4" Text="{Binding ProfitText}" />
+                            <Label Grid.Column="5" Text="{Binding Reason}" TextColor="{x:Static ui:Palette.Muted}" LineBreakMode="TailTruncation" />
+                        </Grid>
+                    </DataTemplate>
+                </BindableLayout.ItemTemplate>
+            </VerticalStackLayout>
+        </ScrollView>
+    </Grid>
+</ContentPage>

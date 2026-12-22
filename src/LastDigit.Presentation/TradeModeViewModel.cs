@@ -131,6 +131,13 @@ public sealed partial class TradeModeViewModel : ObservableObject, IAsyncDisposa
         Log.Started(_logger, account.Id, account.Kind);
     }
 
+    /// <summary>Buys a Contract on the Active Account and waits until it settles (see <see cref="ITradeConnection.BuyAsync"/>).</summary>
+    /// <exception cref="InvalidOperationException">Trade Mode is off.</exception>
+    public Task<ContractOutcome> BuyAsync(ContractOrder order, CancellationToken cancellationToken) =>
+        _connection is { } connection
+            ? connection.BuyAsync(order, cancellationToken)
+            : throw new InvalidOperationException("Trade Mode is off.");
+
     /// <summary>Switches Trade Mode off and closes the connection; the Login stays for this app run.</summary>
     public void Stop()
     {

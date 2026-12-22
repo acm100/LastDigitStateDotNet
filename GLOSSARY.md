@@ -1,6 +1,6 @@
 # Last Digit Observation
 
-A desktop bar that watches a Deriv synthetic market and shows how often each last digit has appeared recently, to support observation of Matches/Differs contracts. Observation needs no **Login**; only **Trade Mode** does.
+A desktop bar that watches a Deriv synthetic market and shows how often each last digit has appeared recently, to support Matches/Differs **Contracts**, and in **Trade Mode** can buy them by the **Strategy**. Observation needs no **Login**; only **Trade Mode** does.
 
 ## Market data
 
@@ -45,6 +45,14 @@ _Avoid_: Chart, history bar, strip
 **Timeline Length**:
 How many of the most recent **Ticks** the **Timeline** shows and the **Digit Frequencies** are counted over: 50, 100, 250, 500, 750 or 1000.
 _Avoid_: Span, zoom, range, period
+
+**Least Frequent Digit**:
+The digit with the lowest **Digit Frequency** over the **Timeline Length**; when digits tie, the smallest of them.
+_Avoid_: Lowest digit, rarest digit, cold digit
+
+**Double**:
+Two consecutive **Ticks** with the same **Last Digit**, such as …3, 7, 7, 2….
+_Avoid_: Pair, repeat, twin
 
 **Digit Timelines**:
 A separate view with one **Timeline** for each digit 0–9, over the same **Ticks** and **Timeline Length**, so every **Tick** marks exactly one of the ten lines.
@@ -91,3 +99,39 @@ _Avoid_: Wallet, profile, login ID
 **Active Account**:
 The one **Account**, chosen when **Trade Mode** is switched on, that Trade Mode acts on.
 _Avoid_: Current account, selected account
+
+**Contract**:
+One Matches or Differs bet bought on the **Active Account**: a **Stake** on whether the **Last Digit** of the **Tick** that ends its **Duration** equals (Matches) or differs from (Differs) a predicted digit. Deriv counts the **Duration** from the **Tick** after the purchase.
+_Avoid_: Trade, bet, position, order
+
+**Stake**:
+The money paid for one **Contract**. A won Differs **Contract** returns the **Stake** plus about 8.7% of it, a won Matches **Contract** about nine times it; a lost one returns nothing.
+_Avoid_: Amount, bet size, price
+
+**Duration**:
+How many **Ticks** a **Contract** runs: 1 to 10.
+_Avoid_: Expiry, expiration time, length
+
+**Strategy**:
+The automatic buying of **Contracts** in **Trade Mode**, one at a time: once the **Waiting Time** has passed, the first live **Tick** whose **Last Digit** is the **Least Frequent Digit**, while that digit has at least one **Double** within the **Timeline Length**, triggers a **Contract** of the chosen type (Matches or Differs) on that digit.
+_Avoid_: Bot, auto-trader, algorithm, system
+
+**Base Stake**:
+The **Stake** the user sets for the **Strategy**. With **Win Compounding** the **Stake** grows from it; otherwise every **Contract** uses it.
+_Avoid_: Initial amount, unit
+
+**Win Compounding**:
+The **Strategy** option that adds each won **Contract**'s profit to the next **Stake**, and goes back to the **Base Stake** after a loss.
+_Avoid_: Martingale, progression, reinvesting
+
+**Waiting Time**:
+How long after a **Contract** settles the **Strategy** waits before the next one may be triggered: from minutes to hours.
+_Avoid_: Cooldown, interval, delay, repeat time
+
+**Loss Limit**:
+The net loss of a **Strategy Run** at which the **Strategy** stops itself. It can be switched off, for testing.
+_Avoid_: Stop loss, max drawdown
+
+**Strategy Run**:
+The **Strategy** from Start until it is stopped, by the user or by itself; its **Contracts** are tracked as wins and losses.
+_Avoid_: Session, campaign, batch

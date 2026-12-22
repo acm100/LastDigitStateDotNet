@@ -115,6 +115,10 @@ public sealed partial class BarViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private void ShowJumpVolatility() => _windows.ShowJumpVolatility();
 
+    /// <summary>The Strategy window.</summary>
+    [RelayCommand]
+    private void ShowStrategy() => _windows.ShowStrategy();
+
     [RelayCommand]
     private void SelectDigit(int digit)
     {

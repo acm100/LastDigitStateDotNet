@@ -253,6 +253,9 @@ public sealed class TradeModeTests : IAsyncDisposable
 
     private sealed class FakeConnection(Account account) : ITradeConnection
     {
+        public Task<ContractOutcome> BuyAsync(ContractOrder order, CancellationToken cancellationToken) =>
+            throw new NotSupportedException("Trade Mode tests buy no Contracts.");
+
         public Account Account { get; } = account;
 
         public bool IsDisposed { get; private set; }

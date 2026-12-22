@@ -57,6 +57,9 @@ public sealed class DerivOptions
     /// <summary>OAuth scopes asked for: trading operations, which include listing accounts.</summary>
     public string Scope { get; set; } = "trade";
 
+    /// <summary>How long closing the trade connection waits for bought Contracts to settle.</summary>
+    public TimeSpan SettleGrace { get; set; } = TimeSpan.FromSeconds(60);
+
     /// <summary>How long a browser sign-in may take before it counts as cancelled.</summary>
     public TimeSpan SignInTimeout { get; set; } = TimeSpan.FromMinutes(5);
 }

@@ -27,6 +27,7 @@
                 <MenuFlyoutItem Text="Show frequency history" Clicked="OnShowFrequencyHistoryClicked" />
                 <MenuFlyoutItem Text="Show jump volatility" Clicked="OnShowJumpVolatilityClicked" />
                 <MenuFlyoutItem Text="Start or stop trade mode" Clicked="OnToggleTradeModeClicked" />
+                <MenuFlyoutItem Text="Show strategy" Clicked="OnShowStrategyClicked" />
                 <MenuFlyoutItem Text="Show log" Clicked="OnShowLogClicked" />
                 <MenuFlyoutSeparator />
                 <MenuFlyoutItem Text="Exit" Clicked="OnExitClicked" />
@@ -130,6 +131,19 @@
                         </DataTrigger>
                     </Button.Triggers>
                 </Button>
+                <Button Text="▶"
+                        FontSize="13"
+                        Padding="0"
+                        WidthRequest="32"
+                        HeightRequest="30"
+                        MinimumWidthRequest="32"
+                        MinimumHeightRequest="30"
+                        CornerRadius="4"
+                        VerticalOptions="Center"
+                        TextColor="{x:Static ui:Palette.Foreground}"
+                        BackgroundColor="{x:Static ui:Palette.CellBackground}"
+                        Clicked="OnShowStrategyClicked"
+                        ToolTipProperties.Text="Strategy: automatic Matches/Differs contracts" />
                 <Border IsVisible="{Binding IsOn}"
                         Padding="8,0"
                         HeightRequest="30"

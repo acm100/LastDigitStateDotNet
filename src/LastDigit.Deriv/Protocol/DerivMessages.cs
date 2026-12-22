@@ -35,6 +35,26 @@ public sealed record TickMessage(
 /// <summary>The Active Account's balance, in reply to <c>balance</c> and on every change while subscribed.</summary>
 public sealed record BalanceMessage(int? ReqId, decimal Balance, string? Currency) : DerivMessage(ReqId);
 
+/// <summary>A price for a Contract; <see cref="Id"/> is what <c>buy</c> takes.</summary>
+public sealed record ProposalMessage(int? ReqId, string Id, decimal AskPrice, decimal Payout) : DerivMessage(ReqId);
+
+/// <summary>Receipt of a purchase.</summary>
+public sealed record BuyMessage(int? ReqId, long ContractId, decimal BuyPrice, decimal Payout, long PurchaseTime) : DerivMessage(ReqId);
+
+/// <summary>An update of a bought Contract; <see cref="IsSold"/> once it has settled.</summary>
+/// <param name="Status">"open", "won", "lost", "sold", "cancelled", or null.</param>
+/// <param name="SellPrice">What the Contract paid back, once sold.</param>
+public sealed record OpenContractMessage(
+    int? ReqId,
+    long ContractId,
+    bool IsSold,
+    string? Status,
+    decimal? BuyPrice,
+    decimal? Profit,
+    decimal? SellPrice,
+    long? SellTime,
+    string? SubscriptionId) : DerivMessage(ReqId);
+
 public sealed record PongMessage(int? ReqId) : DerivMessage(ReqId);
 
 public sealed record ForgetAllMessage(int? ReqId) : DerivMessage(ReqId);

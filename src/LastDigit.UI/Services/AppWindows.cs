@@ -5,7 +5,7 @@ using LastDigit.UI.Views;
 namespace LastDigit.UI.Services;
 
 /// <summary>
-/// The bar's extra windows: the log, Digit Timelines, Frequency History, Jump Volatility and the login window. Normal windows (title bar, movable, resizable),
+/// The bar's extra windows: the log, Digit Timelines, Frequency History, Jump Volatility, the login window and the Strategy. Normal windows (title bar, movable, resizable),
 /// at most one of each; showing an open one brings it forward. Size and place are not remembered.
 /// </summary>
 public sealed class AppWindows : IAppWindows
@@ -19,6 +19,7 @@ public sealed class AppWindows : IAppWindows
     private Window? _frequencyHistory;
     private Window? _jumpVolatility;
     private Window? _login;
+    private Window? _strategy;
 
     public AppWindows(IServiceProvider services) => _services = services;
 
@@ -89,10 +90,22 @@ public sealed class AppWindows : IAppWindows
         return window;
     });
 
+    /// <summary>The Strategy; closing its window stops it (its view model is disposed), a bought Contract still settles.</summary>
+    public void ShowStrategy() => Show(() => _strategy, w => _strategy = w, () =>
+    {
+        var page = _services.GetRequiredService<StrategyPage>();
+        var window = new Window(page) { Width = 820, Height = 720 };
+        window.SetBinding(Window.TitleProperty, new Binding(nameof(BarViewModel.SelectedSymbol),
+            converter: new SymbolShortNameConverter(), stringFormat: "Strategy · {0}",
+            source: _services.GetRequiredService<BarViewModel>()));
+        window.Destroying += (_, _) => page.ViewModel.Dispose();
+        return window;
+    });
+
     /// <summary>Closes every extra window; used when the bar itself closes.</summary>
     public void CloseAll()
     {
-        foreach (var window in new[] { _log, _digitTimelines, _frequencyHistory, _jumpVolatility, _login })
+        foreach (var window in new[] { _log, _digitTimelines, _frequencyHistory, _jumpVolatility, _login, _strategy })
         {
             if (window is not null)
                 Application.Current?.CloseWindow(window);

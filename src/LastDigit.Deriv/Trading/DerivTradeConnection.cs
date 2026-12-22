@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using LastDigit.Core;
 using LastDigit.Deriv.Protocol;
 using LastDigit.Deriv.Transport;
@@ -9,6 +10,8 @@ namespace LastDigit.Deriv.Trading;
 /// Trade Mode's own WebSocket to the Active Account (docs/adr/0003): connect with a fresh one-time-password URL,
 /// subscribe to the balance, ping to stay alive. On any failure it waits (1, 2, 4, 8, 16, then 30 s), fetches a new
 /// one-time password and reconnects; if Deriv refuses the Login, it raises <see cref="LoginExpired"/> and stops.
+/// Contracts are bought as proposal → buy by proposal id → open-contract updates until sold; bought Contracts are
+/// followed again after every reconnect.
 /// </summary>
 internal sealed partial class DerivTradeConnection : ITradeConnection
 {
@@ -23,8 +26,17 @@ internal sealed partial class DerivTradeConnection : ITradeConnection
     private readonly ILogger<DerivTradeConnection> _logger;
     private readonly SemaphoreSlim _sendLock = new(1, 1);
     private readonly CancellationTokenSource _stop = new();
+
+    /// <summary>Requests waiting for their answer, by req_id.</summary>
+    private readonly ConcurrentDictionary<int, TaskCompletionSource<DerivMessage>> _replies = new();
+
+    /// <summary>Bought Contracts not settled yet, by contract id.</summary>
+    private readonly ConcurrentDictionary<long, OpenContract> _open = new();
+
+    private volatile IDerivTransport? _current;
     private int _nextReqId;
     private Task? _loop;
+    private int _disposed;
 
     public DerivTradeConnection(Account account, Func<CancellationToken, Task<Uri>> otpUrl, IDerivTransportFactory transports,
         DerivOptions options, TimeProvider time, ILogger<DerivTradeConnection> logger)
@@ -51,19 +63,153 @@ internal sealed partial class DerivTradeConnection : ITradeConnection
         _loop = Task.Run(() => RunAsync(transport, _stop.Token), CancellationToken.None);
     }
 
+    public async Task<ContractOutcome> BuyAsync(ContractOrder order, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(order);
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+        var contractType = order.Type == ContractType.Differs ? "DIGITDIFF" : "DIGITMATCH";
+
+        DerivMessage reply;
+        try
+        {
+            reply = await RequestAsync(id => DerivRequests.DigitProposal(order.SymbolCode, contractType, order.Digit, order.Duration,
+                order.Stake, Account.Currency, id), cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is IOException or TimeoutException)
+        {
+            return Rejected(order, $"No price from Deriv: {ex.Message}");
+        }
+        if (reply is ErrorMessage refusedPrice)
+            return Rejected(order, refusedPrice.Message);
+        var proposal = (ProposalMessage)reply;
+
+        try
+        {
+            reply = await RequestAsync(id => DerivRequests.Buy(proposal.Id, proposal.AskPrice, id), cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is IOException or TimeoutException)
+        {
+            // The buy was sent, so it may have gone through: say so instead of calling it rejected.
+            return Unknown(order, null, $"No answer to the purchase ({ex.Message}); check the statement on Deriv.");
+        }
+        if (reply is ErrorMessage refusedBuy)
+            return Rejected(order, refusedBuy.Message);
+        var bought = (BuyMessage)reply;
+        Log.Bought(_logger, bought.ContractId, contractType, order.Digit, bought.BuyPrice);
+
+        var open = new OpenContract();
+        _open[bought.ContractId] = open;
+        try
+        {
+            if (_current is { } transport)
+                await TrySendAsync(transport, DerivRequests.OpenContractAndSubscribe(bought.ContractId, NextReqId())).ConfigureAwait(false);
+            // If the connection is down, the reconnect asks for the Contract again.
+            var settled = await open.Settled.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+            return Settled(bought, settled);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+        {
+            return Unknown(order with { Stake = bought.BuyPrice }, bought.ContractId,
+                $"The result did not arrive ({ex.Message}); check the statement on Deriv.");
+        }
+        finally
+        {
+            _open.TryRemove(bought.ContractId, out _);
+        }
+    }
+
     public async ValueTask DisposeAsync()
     {
-        if (_stop.IsCancellationRequested)
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
             return;
+
+        // Give bought Contracts a chance to settle (a few ticks) before the connection goes.
+        var pending = _open.Values.Select(o => (Task)o.Settled.Task).ToArray();
+        if (pending.Length > 0)
+        {
+            try
+            {
+                await Task.WhenAll(pending).WaitAsync(_options.SettleGrace, _time).ConfigureAwait(false);
+            }
+            catch (Exception)
+            {
+                // Timed out or failed: the Contracts are reported unknown below.
+            }
+        }
+
         await _stop.CancelAsync().ConfigureAwait(false);
         if (_loop is not null)
         {
             try { await _loop.ConfigureAwait(false); }
             catch (OperationCanceledException) { }
         }
+        FailOpen(new IOException("The trade connection was closed before the result arrived."));
         Log.Closed(_logger, Account.Id);
         _stop.Dispose();
         _sendLock.Dispose();
+    }
+
+    // ---- requests ------------------------------------------------------------------------------
+
+    /// <summary>Sends a request and waits for the answer with the same req_id (an <see cref="ErrorMessage"/> included).</summary>
+    private async Task<DerivMessage> RequestAsync(Func<int, string> build, CancellationToken cancellationToken)
+    {
+        var reqId = NextReqId();
+        var reply = new TaskCompletionSource<DerivMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _replies[reqId] = reply;
+        try
+        {
+            var transport = _current ?? throw new IOException("The trade connection is not up.");
+            await SendAsync(transport, build(reqId), cancellationToken).ConfigureAwait(false);
+            using var timeout = new CancellationTokenSource(_options.RequestTimeout, _time);
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeout.Token);
+            try
+            {
+                return await reply.Task.WaitAsync(linked.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (timeout.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+            {
+                throw new TimeoutException($"Deriv did not answer within {_options.RequestTimeout.TotalSeconds:0} s.");
+            }
+        }
+        finally
+        {
+            _replies.TryRemove(reqId, out _);
+        }
+    }
+
+    private ContractOutcome Rejected(ContractOrder order, string reason)
+    {
+        Log.Rejected(_logger, order.Digit, reason);
+        return new ContractOutcome(ContractResult.Rejected, order.Stake, null, 0m, null, _time.GetUtcNow(), reason);
+    }
+
+    private ContractOutcome Unknown(ContractOrder order, long? contractId, string reason)
+    {
+        Log.ResultUnknown(_logger, contractId, reason);
+        return new ContractOutcome(ContractResult.Unknown, order.Stake, null, 0m, contractId, _time.GetUtcNow(), reason);
+    }
+
+    private ContractOutcome Settled(BuyMessage bought, OpenContractMessage settled)
+    {
+        var stake = settled.BuyPrice ?? bought.BuyPrice;
+        var payout = settled.SellPrice ?? 0m;
+        var profit = settled.Profit ?? payout - stake;
+        var result = settled.Status switch
+        {
+            "won" => ContractResult.Won,
+            "lost" => ContractResult.Lost,
+            _ => profit > 0 ? ContractResult.Won : ContractResult.Lost,
+        };
+        var settledAt = settled.SellTime is { } t ? DateTimeOffset.FromUnixTimeSeconds(t) : _time.GetUtcNow();
+        Log.Settled(_logger, bought.ContractId, result, profit);
+        return new ContractOutcome(result, stake, payout, profit, bought.ContractId, settledAt);
+    }
+
+    private void FailOpen(Exception error)
+    {
+        foreach (var open in _open.Values)
+            open.Settled.TrySetException(error);
     }
 
     // ---- connection loop -------------------------------------------------------------------
@@ -76,6 +222,9 @@ internal sealed partial class DerivTradeConnection : ITradeConnection
         {
             await transport.ConnectAsync(url, cancellationToken).ConfigureAwait(false);
             await SendAsync(transport, DerivRequests.BalanceAndSubscribe(NextReqId()), cancellationToken).ConfigureAwait(false);
+            foreach (var contractId in _open.Keys)   // bought before the drop: ask for their results again
+                await SendAsync(transport, DerivRequests.OpenContractAndSubscribe(contractId, NextReqId()), cancellationToken).ConfigureAwait(false);
+            _current = transport;
             Log.Connected(_logger, Account.Id, Account.Kind);
             return transport;
         }
@@ -120,19 +269,22 @@ internal sealed partial class DerivTradeConnection : ITradeConnection
             catch (LoginExpiredException ex)
             {
                 Log.LoginExpired(_logger, ex.Message);
+                DropConnection(transport);
+                FailOpen(ex);
                 Raise(LoginExpired, ex);
-                break;
+                if (transport is not null)
+                    await transport.DisposeAsync().ConfigureAwait(false);
+                return;
             }
             catch (Exception ex)
             {
                 Log.ConnectionFailed(_logger, ex);
             }
-            finally
-            {
-                if (transport is not null)
-                    await transport.DisposeAsync().ConfigureAwait(false);
-                transport = null;
-            }
+
+            DropConnection(transport);
+            if (transport is not null)
+                await transport.DisposeAsync().ConfigureAwait(false);
+            transport = null;
 
             if (stop.IsCancellationRequested)
                 break;
@@ -148,6 +300,19 @@ internal sealed partial class DerivTradeConnection : ITradeConnection
                 break;
             }
         }
+
+        DropConnection(transport);
+        if (transport is not null)
+            await transport.DisposeAsync().ConfigureAwait(false);
+    }
+
+    /// <summary>The connection is gone: requests waiting on it fail; bought Contracts wait for the next one.</summary>
+    private void DropConnection(IDerivTransport? transport)
+    {
+        if (transport is not null && ReferenceEquals(_current, transport))
+            _current = null;
+        foreach (var reply in _replies.Values)
+            reply.TrySetException(new IOException("The trade connection dropped."));
     }
 
     private async Task ReceiveLoopAsync(IDerivTransport transport, CancellationToken stop)
@@ -182,17 +347,33 @@ internal sealed partial class DerivTradeConnection : ITradeConnection
                 continue;
             }
 
-            switch (message)
-            {
-                case BalanceMessage balance:
-                    Raise(BalanceChanged, balance.Balance);
-                    break;
-                case ErrorMessage error when LoginErrorCodes.Contains(error.Code):
-                    throw new LoginExpiredException($"Deriv refused the Login ({error.Message}). Please log in again.");
-                case ErrorMessage error:
-                    Log.RequestRejected(_logger, error.RequestType, error.Code, error.Message);
-                    break;
-            }
+            await HandleAsync(transport, message).ConfigureAwait(false);
+        }
+    }
+
+    private async Task HandleAsync(IDerivTransport transport, DerivMessage message)
+    {
+        switch (message)
+        {
+            case ErrorMessage error when LoginErrorCodes.Contains(error.Code):
+                throw new LoginExpiredException($"Deriv refused the Login ({error.Message}). Please log in again.");
+            case BalanceMessage balance:
+                Raise(BalanceChanged, balance.Balance);
+                break;
+            case OpenContractMessage update:
+                if (_open.TryGetValue(update.ContractId, out var open) && update.IsSold)
+                {
+                    open.Settled.TrySetResult(update);
+                    if (update.SubscriptionId is { } subscription)
+                        await TrySendAsync(transport, DerivRequests.Forget(subscription, NextReqId())).ConfigureAwait(false);
+                }
+                break;
+            case { ReqId: { } reqId } when _replies.TryGetValue(reqId, out var reply) && message is ProposalMessage or BuyMessage or ErrorMessage:
+                reply.TrySetResult(message);
+                break;
+            case ErrorMessage error:
+                Log.RequestRejected(_logger, error.RequestType, error.Code, error.Message);
+                break;
         }
     }
 
@@ -226,6 +407,19 @@ internal sealed partial class DerivTradeConnection : ITradeConnection
         }
     }
 
+    /// <summary>Best effort: a failure means the connection is breaking, which the loop handles.</summary>
+    private async Task TrySendAsync(IDerivTransport transport, string message)
+    {
+        try
+        {
+            await SendAsync(transport, message, CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            Log.SendFailed(_logger, ex);
+        }
+    }
+
     private int NextReqId() => Interlocked.Increment(ref _nextReqId);
 
     private void Raise<T>(EventHandler<T>? handler, T args)
@@ -238,6 +432,11 @@ internal sealed partial class DerivTradeConnection : ITradeConnection
         {
             Log.SubscriberFailed(_logger, ex);
         }
+    }
+
+    private sealed class OpenContract
+    {
+        public TaskCompletionSource<OpenContractMessage> Settled { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
 
     private static partial class Log
@@ -261,6 +460,18 @@ internal sealed partial class DerivTradeConnection : ITradeConnection
         [LoggerMessage(Level = LogLevel.Information, Message = "Reconnecting the trade connection in {Seconds} s")]
         public static partial void Reconnecting(ILogger logger, double seconds);
 
+        [LoggerMessage(Level = LogLevel.Information, Message = "Bought contract {ContractId}: {Type} {Digit} for {Price}")]
+        public static partial void Bought(ILogger logger, long contractId, string type, int digit, decimal price);
+
+        [LoggerMessage(Level = LogLevel.Information, Message = "Contract {ContractId} settled: {Result}, profit {Profit}")]
+        public static partial void Settled(ILogger logger, long contractId, ContractResult result, decimal profit);
+
+        [LoggerMessage(Level = LogLevel.Warning, Message = "Deriv refused the contract on digit {Digit}: {Reason}")]
+        public static partial void Rejected(ILogger logger, int digit, string reason);
+
+        [LoggerMessage(Level = LogLevel.Warning, Message = "Result of contract {ContractId} unknown: {Reason}")]
+        public static partial void ResultUnknown(ILogger logger, long? contractId, string reason);
+
         [LoggerMessage(Level = LogLevel.Warning, Message = "Deriv rejected {RequestType}: {Code} {Message}")]
         public static partial void RequestRejected(ILogger logger, string requestType, string code, string message);
 
@@ -269,6 +480,9 @@ internal sealed partial class DerivTradeConnection : ITradeConnection
 
         [LoggerMessage(Level = LogLevel.Warning, Message = "Trade connection ping failed")]
         public static partial void PingFailed(ILogger logger, Exception exception);
+
+        [LoggerMessage(Level = LogLevel.Warning, Message = "Sending on the trade connection failed")]
+        public static partial void SendFailed(ILogger logger, Exception exception);
 
         [LoggerMessage(Level = LogLevel.Error, Message = "A trade connection subscriber threw")]
         public static partial void SubscriberFailed(ILogger logger, Exception exception);

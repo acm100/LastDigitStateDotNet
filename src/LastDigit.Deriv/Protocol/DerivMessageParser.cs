@@ -43,6 +43,9 @@ public static class DerivMessageParser
             "history" => ParseHistory(root, reqId),
             "tick" => ParseTick(root, reqId),
             "balance" => ParseBalance(root, reqId),
+            "proposal" => ParseProposal(root, reqId),
+            "buy" => ParseBuy(root, reqId),
+            "proposal_open_contract" => ParseOpenContract(root, reqId),
             "ping" => new PongMessage(reqId),
             "forget_all" => new ForgetAllMessage(reqId),
             _ => new UnknownMessage(reqId, msgType),
@@ -99,6 +102,44 @@ public static class DerivMessageParser
             Quote: ReadPrice(tick.GetProperty("quote")),
             PipDecimals: ReadPipDecimals(tick),
             SubscriptionId: ReadSubscriptionId(root) ?? (tick.TryGetProperty("id", out var id) ? id.GetString() : null));
+    }
+
+    private static ProposalMessage ParseProposal(JsonElement root, int? reqId)
+    {
+        var p = root.GetProperty("proposal");
+        return new ProposalMessage(reqId, p.GetProperty("id").GetString()!, ReadPrice(p.GetProperty("ask_price")),
+            ReadPrice(p.GetProperty("payout")));
+    }
+
+    private static BuyMessage ParseBuy(JsonElement root, int? reqId)
+    {
+        var b = root.GetProperty("buy");
+        return new BuyMessage(reqId, b.GetProperty("contract_id").GetInt64(), ReadPrice(b.GetProperty("buy_price")),
+            ReadPrice(b.GetProperty("payout")), b.TryGetProperty("purchase_time", out var t) ? t.GetInt64() : 0);
+    }
+
+    /// <summary>Amounts arrive as strings here (schema checked 2026-12-22), flags as 0/1.</summary>
+    private static OpenContractMessage ParseOpenContract(JsonElement root, int? reqId)
+    {
+        var c = root.GetProperty("proposal_open_contract");
+        decimal? Amount(string name) =>
+            c.TryGetProperty(name, out var v) && v.ValueKind is JsonValueKind.Number or JsonValueKind.String ? ReadPrice(v) : null;
+        var isSold = c.TryGetProperty("is_sold", out var sold) && sold.ValueKind switch
+        {
+            JsonValueKind.Number => sold.GetInt32() != 0,
+            JsonValueKind.True => true,
+            _ => false,
+        };
+        return new OpenContractMessage(
+            reqId,
+            c.GetProperty("contract_id").GetInt64(),
+            isSold,
+            c.TryGetProperty("status", out var s) && s.ValueKind == JsonValueKind.String ? s.GetString() : null,
+            Amount("buy_price"),
+            Amount("profit"),
+            Amount("sell_price"),
+            c.TryGetProperty("sell_time", out var st) && st.ValueKind == JsonValueKind.Number ? st.GetInt64() : null,
+            ReadSubscriptionId(root));
     }
 
     /// <summary>
