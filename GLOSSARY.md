@@ -152,6 +152,18 @@ _Avoid_: Cooldown, interval, delay, repeat time
 The net loss of a **Strategy Run** at which the **Strategy** stops itself. It can be switched off, for testing.
 _Avoid_: Stop loss, max drawdown
 
+**Model Strategy**:
+The **Strategy** that buys whichever **Contract** a trained model gives the highest expected profit, if that profit is clearly positive. It trades only on a **Demo Account** until its model has beaten the **Break-even Rate** on **Ticks** it was not trained on.
+_Avoid_: AI strategy, ML bot, neural strategy
+
+**Minimum Edge**:
+The expected profit, as a share of the **Stake**, that the **Model Strategy** requires before it buys: 1% unless the user changes it.
+_Avoid_: Margin, threshold, confidence
+
+**Break-even Rate**:
+The share of **Contracts** of one type that must win for their wins to pay for their losses: for a payout P per 1.00 of **Stake**, 1/P (about 92% for Differs, which pays about 1.09).
+_Avoid_: Target win rate, threshold, edge
+
 **Strategy Run**:
 The **Strategy** from Start until it is stopped, by the user or by itself; its **Contracts** are tracked as wins and losses.
 _Avoid_: Session, campaign, batch

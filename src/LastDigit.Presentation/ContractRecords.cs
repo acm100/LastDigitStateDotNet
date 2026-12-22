@@ -126,26 +126,21 @@ public sealed partial class CsvContractRecorder : IContractRecorder
     public static string Row(ContractRecord r) => string.Join(",",
         Time(r.BoughtAt),
         r.SettledAt is { } settled ? Time(settled) : "",
-        Quote(r.AccountId),
+        CsvText.Field(r.AccountId),
         r.AccountKind.ToString(),
         StrategyNames.Of(r.Strategy),
-        Quote(r.Symbol),
+        CsvText.Field(r.Symbol),
         r.Type.ToString(),
         r.Digit.ToString(CultureInfo.InvariantCulture),
         r.Duration.ToString(CultureInfo.InvariantCulture),
-        Money(r.Stake),
-        r.Payout is { } payout ? Money(payout) : "",
-        Money(r.Profit),
+        CsvText.Money(r.Stake),
+        r.Payout is { } payout ? CsvText.Money(payout) : "",
+        CsvText.Money(r.Profit),
         r.Result.ToString(),
         r.ContractId?.ToString(CultureInfo.InvariantCulture) ?? "",
-        Quote(r.Reason ?? ""));
+        CsvText.Field(r.Reason ?? ""));
 
     private static string Time(DateTimeOffset t) => t.ToString("yyyy-MM-ddTHH:mm:sszzz", CultureInfo.InvariantCulture);
-
-    private static string Money(decimal value) => value.ToString("0.00##", CultureInfo.InvariantCulture);
-
-    private static string Quote(string value) =>
-        value.IndexOfAny([',', '"', '\n', '\r']) >= 0 ? "\"" + value.Replace("\"", "\"\"", StringComparison.Ordinal) + "\"" : value;
 
     private static partial class Log
     {

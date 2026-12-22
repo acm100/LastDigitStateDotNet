@@ -188,6 +188,18 @@ internal sealed class ScriptedConnection(Account account) : ITradeConnection
 
     public event EventHandler<LoginExpiredException>? LoginExpired;
 
+    /// <summary>Every Contract a price was asked for, in order.</summary>
+    public List<ContractOrder> Quoted { get; } = [];
+
+    /// <summary>Deriv's price for each Contract: by default a stake of 1.00 paying 1.09.</summary>
+    public Func<ContractOrder, PriceQuote> Prices { get; set; } = _ => new PriceQuote(1.00m, 1.09m, null);
+
+    public Task<PriceQuote> QuoteAsync(ContractOrder order, CancellationToken cancellationToken)
+    {
+        Quoted.Add(order);
+        return Task.FromResult(Prices(order));
+    }
+
     public Task<ContractOutcome> BuyAsync(ContractOrder order, CancellationToken cancellationToken)
     {
         var outcome = new TaskCompletionSource<ContractOutcome>();

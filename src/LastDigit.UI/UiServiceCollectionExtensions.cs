@@ -41,6 +41,7 @@ public static class UiServiceCollectionExtensions
         services.AddSingleton(sp => new AppIdSetting(
             sp.GetRequiredService<ISettingsStore>(), Environment.GetEnvironmentVariable(AppIdSetting.EnvironmentVariable)));
         services.AddSingleton<TradeModeViewModel>();
+        services.AddSingleton<PayoutTableExporter>();
         services.AddTransient<LoginViewModel>();               // one per open login window; disposed when it closes
         services.AddTransient<LoginPage>();
 

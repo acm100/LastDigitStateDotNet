@@ -63,11 +63,16 @@ public sealed partial class TradeModeViewModel : ObservableObject, IAsyncDisposa
     }
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsOnDemo))]
     public partial bool IsOn { get; private set; }
 
     /// <summary>The Active Account, while Trade Mode is on.</summary>
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsOnDemo))]
     public partial Account? ActiveAccount { get; private set; }
+
+    /// <summary>Trade Mode is on a Demo Account, where nothing done costs real money.</summary>
+    public bool IsOnDemo => IsOn && ActiveAccount?.Kind == AccountKind.Demo;
 
     /// <summary>"DEMO 10,000.00 USD" while on; empty when off.</summary>
     [ObservableProperty]
@@ -156,6 +161,13 @@ public sealed partial class TradeModeViewModel : ObservableObject, IAsyncDisposa
             HasOpenContract = false;
         }
     }
+
+    /// <summary>Deriv's price for a Contract, without buying it (see <see cref="ITradeConnection.QuoteAsync"/>).</summary>
+    /// <exception cref="InvalidOperationException">Trade Mode is off.</exception>
+    public Task<PriceQuote> QuoteAsync(ContractOrder order, CancellationToken cancellationToken) =>
+        _connection is { } connection
+            ? connection.QuoteAsync(order, cancellationToken)
+            : throw new InvalidOperationException("Trade Mode is off.");
 
     /// <summary>Switches Trade Mode off and closes the connection; the Login stays for this app run.</summary>
     public void Stop()

@@ -8,5 +8,5 @@ The feed connects to `wss://api.derivws.com/trading/v1/options/ws/public`, which
 
 ## Consequences
 
-- The message shapes differ from the legacy docs. `active_symbols` uses `underlying_symbol`, `underlying_symbol_name` and `pip_size` (as a pip value, e.g. `0.01`). The history response gives `pip_size` as a decimal count (`2.0`) and ticks give it as an integer (`2`). The parser in `LastDigit.Deriv` is the only place that knows this.
+- The message shapes differ from the legacy docs. `active_symbols` uses `underlying_symbol`, `underlying_symbol_name` and `pip_size` (as a pip value, e.g. `0.01`). The history response gives `pip_size` as a decimal count (`2.0`) and ticks give it as an integer (`2`). The parser in `LastDigit.Deriv` and, for history only, the digit study's collector (ADR 0005) are the only places that know this.
 - On a symbol switch, the new `ticks_history` must wait for the `forget_all` reply. Sent straight after `forget_all`, it is rejected with `InternalServerError` (reproduced every time on 2026-12-12).

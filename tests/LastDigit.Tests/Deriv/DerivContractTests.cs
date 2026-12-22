@@ -143,6 +143,29 @@ public sealed partial class DerivContractTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_price_is_asked_for_without_buying_and_gives_the_payout()
+    {
+        var quoting = _connection.QuoteAsync(new ContractOrder("R_100", ContractType.Over, 2, 1, 1.00m), CancellationToken.None);
+
+        Server.ServerSends(Proposal(await Sent("\"contract_type\":\"DIGITOVER\""), askPrice: "1", payout: "1.36"));
+
+        Assert.Equal(new PriceQuote(1.00m, 1.36m, null), await quoting);
+        Assert.DoesNotContain(Server.Sent, m => m.Contains("\"buy\":", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_refused_price_carries_Derivs_reason()
+    {
+        var quoting = _connection.QuoteAsync(new ContractOrder("R_100", ContractType.Under, 0, 1, 1.00m), CancellationToken.None);
+
+        Server.ServerSends(Error(await Sent("\"proposal\":1"), "proposal", "ContractBuyValidationError", "Barrier is out of range."));
+
+        var quote = await quoting;
+        Assert.Null(quote.Payout);
+        Assert.Equal("Barrier is out of range.", quote.Refusal);
+    }
+
+    [Fact]
     public async Task An_unknown_contract_type_is_rejected_without_asking_Deriv()
     {
         var outcome = await _connection.BuyAsync(Differs7 with { Type = (ContractType)99 }, CancellationToken.None);
