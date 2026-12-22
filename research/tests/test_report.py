@@ -66,3 +66,19 @@ def test_the_report_holds_no_personal_data(tmp_path):
 
     assert "private-data-folder" not in text and str(tmp_path) not in text
     assert "Users" not in text and "LOCALAPPDATA" not in text
+
+
+def test_a_Duration_without_payouts_is_reported_as_not_judged_and_the_verdict_says_what_was_judged(tmp_path):
+    root, reports = tmp_path / "private-data-folder", tmp_path / "reports"
+    collected(root)
+    rows = [f"Differs,{d},1,1.00,1.00,1.09," for d in range(10)]   # only Differs at Duration 1 is priced
+    (root / "payouts-export-R_100.csv").write_text(
+        "contract_type,digit,duration,stake,ask_price,payout,refusal\n" + "\n".join(rows) + "\n", encoding="utf-8")
+    build_table(trades_folder=tmp_path / "no-trades", root=root, symbol="R_100")
+
+    text = chance_baseline_report(root=root, symbol="R_100", reports=reports, today=date(2026, 12, 22)).read_text(
+        encoding="utf-8")
+
+    assert "**Not judged:** no payouts for this Duration yet." in text
+    assert "None of the 1 judged" in text and "Judged on the priced Contracts only: Differs at Duration 1." in text
+    assert "**Not judged:** Chance baseline, Duration 2 (no payouts for this Duration yet)." in text

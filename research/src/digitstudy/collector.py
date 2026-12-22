@@ -216,7 +216,7 @@ def summarize(store: DayStore, days: list[date], finished: dict[date, list[int]]
     )
 
 
-def _utc(seconds: int) -> str:
+def utc_text(seconds: int) -> str:
     return datetime.fromtimestamp(seconds, timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
 
 
@@ -228,13 +228,24 @@ def write_summary(store: DayStore, summary: Summary) -> None:
         f"- Ticks: {summary.tick_count:,}",
         f"- Missing days: {', '.join(map(str, summary.missing_days)) or 'none'}",
         f"- Gaps (longer than the usual spacing between Ticks): {len(summary.gaps)}",
-        *[f"  - {_utc(g.before)} to {_utc(g.after)} UTC ({g.seconds} s)" for g in summary.gaps],
+        *[f"  - {utc_text(g.before)} to {utc_text(g.after)} UTC ({g.seconds} s)" for g in summary.gaps],
         f"- Duplicate Ticks (each kept once): {len(summary.duplicates)}",
-        *[f"  - {_utc(t)} UTC" for t in summary.duplicates],
+        *[f"  - {utc_text(t)} UTC" for t in summary.duplicates],
         "",
     ]
     store.folder.mkdir(parents=True, exist_ok=True)
     write_atomically(store.folder / "summary.md", "\n".join(lines))
+
+
+def read_collected(store: DayStore) -> tuple[list[Tick], Summary]:
+    """Every finished day's Ticks, in time order, with the summary of them."""
+    finished = store.finished()
+    if not finished:
+        raise ValueError(f"no collected days for {store.symbol}: run `digitstudy collect` first")
+    first, last = min(finished), max(finished)
+    days = [first + timedelta(days=i) for i in range((last - first).days + 1)]
+    ticks = [tick for day in days if day in finished for tick in store.read(day)]
+    return ticks, summarize(store, days, finished)
 
 
 def period(days: int, today: date) -> list[date]:

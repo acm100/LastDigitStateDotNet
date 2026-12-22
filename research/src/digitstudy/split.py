@@ -16,6 +16,21 @@ class Split:
     training: list[Tick]
     tests: tuple[list[Tick], ...]  # consecutive, after the training Ticks
 
+    def training_outcomes(self, duration: int, spacing: int) -> list[int | None]:
+        """The training Ticks' outcomes, from training Ticks only: the last ones, which would settle on a test Tick,
+        have none."""
+        return outcomes(self.training, duration, spacing)
+
+    def outcomes_in_test_periods(self, duration: int, spacing: int) -> list[list[int | None]]:
+        """Each test period's outcomes; a period's last Ticks settle in the next period, which is also unseen."""
+        joined = [tick for period in self.tests for tick in period]
+        settled = outcomes(joined, duration, spacing)
+        result, start = [], 0
+        for period in self.tests:
+            result.append(settled[start:start + len(period)])
+            start += len(period)
+        return result
+
 
 def split(ticks: list[Tick], training_share: float = TRAINING_SHARE, test_periods: int = TEST_PERIODS) -> Split:
     """The first 60% of the Ticks (in time order) for training; the rest in three consecutive, near-equal periods."""

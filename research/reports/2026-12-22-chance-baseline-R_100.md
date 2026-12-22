@@ -1,21 +1,21 @@
 # The chance baseline on R_100
 
-Written 2026-12-22 by `digitstudy report`. The chance baseline gives every digit 10%: it is the yardstick every model in the ladder must beat. For each test **Tick** it "buys" the **Contract** with the best expected profit if that clears the **Minimum Edge**, and the gate judges the result (docs/specs/model-strategy.md, "Gate").
+Written 2026-12-22 by `digitstudy report`. The chance baseline gives every digit 10%: it is the yardstick every model in the ladder must beat. For each test **Tick** it "buys" the **Contract** with the best expected profit if that clears the **Minimum Edge**, and the gate judges the result.
 
 ## Data
 
 - **Period:** 2026-11-22 to 2026-12-21 (UTC), 1,295,963 Ticks of R_100, one every 2 s as usual.
 - **Gaps:** 7, 88 s in all. A **Contract** whose **Duration** a gap falls within is not simulated.
 - **Duplicates:** 0, each kept once. **Missing days:** none.
-- **Split:** training on the first 60% (777,578 Ticks, to 2026-12-10 00:00); then three test periods, never seen in training:
+- **Split:** training on the first 60% (777,578 Ticks, to 2026-12-10 00:00:06 UTC); then three test periods, never seen in training:
 
-  1. 172,795 Ticks, 2026-12-10 00:00 to 2026-12-13 23:59 UTC
-  2. 172,795 Ticks, 2026-12-13 23:59 to 2026-12-18 00:00 UTC
-  3. 172,795 Ticks, 2026-12-18 00:00 to 2026-12-21 23:59 UTC
+  1. 172,795 Ticks, 2026-12-10 00:00:08 to 2026-12-13 23:59:56 UTC
+  2. 172,795 Ticks, 2026-12-13 23:59:58 to 2026-12-18 00:00:08 UTC
+  3. 172,795 Ticks, 2026-12-18 00:00:10 to 2026-12-21 23:59:58 UTC
 
 ## Payouts
 
-From `payouts-R_100.csv`: 10 from won Contracts, 0 from the Demo price export, 66 missing. A missing **Contract** can't be bought in the simulation.
+From `payouts-R_100.csv`: 10 from won Contracts, 0 from the Demo price export, 66 missing. A missing **Contract** can't be bought in the simulation. Where one Duration buys several contract types, the gate holds the win rate against the average **Break-even Rate** of the Contracts bought.
 
 | Contract | Duration | Break-even Rate |
 |---|---|---|
@@ -32,11 +32,11 @@ From `payouts-R_100.csv`: 10 from won Contracts, 0 from the Demo price export, 6
 
 The gate: in each of the three test periods at least 10,000 simulated Contracts, a win rate above the **Break-even Rate** and a one-sided binomial p < 0.01. **Minimum Edge:** 1% of the Stake.
 
-### Duration 1
+### Chance baseline, Duration 1
 
-Best Contract by expected profit: Differs 0, expected profit -1.90% of the Stake.
+Buys: Differs 0, the best expected profit (-1.90% of the Stake).
 
-**With the Minimum Edge** (the gate): failed.
+**The gate:** failed.
 
 | Test period | Simulated Contracts | Wins | Win rate | Break-even Rate | p-value | Passed |
 |---|---:|---:|---:|---:|---:|---|
@@ -44,7 +44,7 @@ Best Contract by expected profit: Differs 0, expected profit -1.90% of the Stake
 | 2 | 0 | | | | | no |
 | 3 | 0 | | | | | no |
 
-**For reference, without the Minimum Edge** (buying the best Contract on every Tick):
+For reference, without the Minimum Edge, buying the best Contract on every Tick:
 
 | Test period | Simulated Contracts | Wins | Win rate | Break-even Rate | p-value | Passed |
 |---|---:|---:|---:|---:|---:|---|
@@ -52,28 +52,16 @@ Best Contract by expected profit: Differs 0, expected profit -1.90% of the Stake
 | 2 | 172,793 | 155,304 | 89.88% | 91.74% | 1 | no |
 | 3 | 172,794 | 155,478 | 89.98% | 91.74% | 1 | no |
 
-### Duration 2
+### Chance baseline, Duration 2
 
-Best Contract by expected profit: nothing (no payout for this Duration yet).
+Buys: nothing.
 
-**With the Minimum Edge** (the gate): failed.
-
-| Test period | Simulated Contracts | Wins | Win rate | Break-even Rate | p-value | Passed |
-|---|---:|---:|---:|---:|---:|---|
-| 1 | 0 | | | | | no |
-| 2 | 0 | | | | | no |
-| 3 | 0 | | | | | no |
-
-**For reference, without the Minimum Edge** (buying the best Contract on every Tick):
-
-| Test period | Simulated Contracts | Wins | Win rate | Break-even Rate | p-value | Passed |
-|---|---:|---:|---:|---:|---:|---|
-| 1 | 0 | | | | | no |
-| 2 | 0 | | | | | no |
-| 3 | 0 | | | | | no |
+**Not judged:** no payouts for this Duration yet.
 
 ## Verdict
 
-**Verdict: no edge found.** Guessing every digit at 10% beats no **Break-even Rate**, as expected: Deriv's payouts are below fair odds. This is the line every model must clear.
+**Verdict: no edge found.** None of the 1 judged beat its **Break-even Rate** in all three test periods. Judged on the priced Contracts only: Differs at Duration 1.
 
-66 Contracts had no payout and were left out. Run **Export payout table (Demo)** in the bar, then `digitstudy payouts`, to price them.
+**Not judged:** Chance baseline, Duration 2 (no payouts for this Duration yet).
+
+66 Contracts have no payout. Run **Export payout table (Demo)** in the bar, then `digitstudy payouts`, to price them.

@@ -36,3 +36,14 @@ def test_a_gap_hides_the_outcome_of_a_Contract_it_falls_within():
 
     assert outcomes(ticks, duration=1) == [1, 4, None, 5, 9, None]
     assert outcomes(ticks, duration=2) == [4, None, None, 9, None, None]
+
+
+def test_no_training_outcome_comes_from_a_test_Tick():
+    ticks = ticks_every_two_seconds([1] * 600 + [7] * 400)   # every test Tick ends in 7, no training Tick does
+
+    parts = split(ticks)
+
+    for duration in (1, 2):
+        settled = parts.training_outcomes(duration, spacing=2)
+        assert 7 not in settled and settled[-duration:] == [None] * duration
+        assert [len(period) for period in parts.outcomes_in_test_periods(duration, spacing=2)] == [134, 133, 133]

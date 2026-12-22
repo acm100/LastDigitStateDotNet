@@ -7,23 +7,43 @@ price table the bar exports from Demo proposals. Anything neither names is liste
 from __future__ import annotations
 
 import csv
+from collections.abc import Callable
 import io
 from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from enum import StrEnum
 from pathlib import Path
+from typing import NamedTuple
 
-from digitstudy.collector import write_atomically, default_root
+from digitstudy.collector import default_root, write_atomically
 
-Key = tuple[str, int, int]  # (contract type, predicted digit, Duration in ticks)
-
+# Each digit contract type: the predicted digits Deriv offers it on, and whether it wins on a Last Digit.
+KINDS: dict[str, tuple[range, Callable[[int, int], bool]]] = {
+    "Differs": (range(10), lambda last, digit: last != digit),
+    "Matches": (range(10), lambda last, digit: last == digit),
+    "Over": (range(9), lambda last, digit: last > digit),       # Over 9 can never win, so Deriv refuses it
+    "Under": (range(1, 10), lambda last, digit: last < digit),  # ...and Under 0
+}
 DURATIONS = (1, 2)
-OFFERED: tuple[Key, ...] = tuple(
-    (kind, digit, duration)
-    for duration in DURATIONS
-    for kind, digits in (("Differs", range(10)), ("Matches", range(10)), ("Over", range(9)), ("Under", range(1, 10)))
-    for digit in digits
+
+
+class Contract(NamedTuple):
+    """A digit Contract the study simulates: its type, predicted digit and Duration in Ticks."""
+    kind: str
+    digit: int
+    duration: int
+
+    def wins_on(self, last_digit: int) -> bool:
+        """Whether it wins when its Duration ends on this Last Digit."""
+        return KINDS[self.kind][1](last_digit, self.digit)
+
+    def __str__(self) -> str:
+        return f"{self.kind} {self.digit}"
+
+
+OFFERED: tuple[Contract, ...] = tuple(
+    Contract(kind, digit, duration) for duration in DURATIONS for kind, (digits, _) in KINDS.items() for digit in digits
 )
 NOT_EXPORTED = "not exported from the bar yet"
 TABLE_HEADER = ("contract_type", "digit", "duration", "payout_per_stake", "source", "missing_reason")
@@ -38,8 +58,8 @@ class Source(StrEnum):
 
 @dataclass(frozen=True)
 class PayoutTable:
-    payouts: dict[Key, tuple[Decimal, Source]] = field(default_factory=dict)  # key -> (payout per 1.00, source)
-    missing: dict[Key, str] = field(default_factory=dict)  # key -> why there is no payout
+    payouts: dict[Contract, tuple[Decimal, Source]] = field(default_factory=dict)  # key -> (payout per 1.00, source)
+    missing: dict[Contract, str] = field(default_factory=dict)  # key -> why there is no payout
 
 
 def default_trades_folder() -> Path:
@@ -54,10 +74,10 @@ def _decimal(text: str | None) -> Decimal | None:
         return None
 
 
-def _key(row: dict[str, str]) -> Key | None:
+def _contract(row: dict[str, str]) -> Contract | None:
     try:
-        key = (row["contract_type"], int(row["digit"]), int(row["duration"]))
-    except (KeyError, TypeError, ValueError):
+        key = Contract(row["contract_type"], int(row["digit"]), int(row["duration"]))
+    except (ContractError, TypeError, ValueError):
         return None
     return key if key in OFFERED else None
 
@@ -67,34 +87,34 @@ def _per_stake(row: dict[str, str]) -> Decimal | None:
     return payout / stake if stake and payout else None
 
 
-def from_won_contracts(folder: Path, symbol: str) -> dict[Key, Decimal]:
+def from_won_contracts(folder: Path, symbol: str) -> dict[Contract, Decimal]:
     """Payout per 1.00 of Stake from the newest won Contract of each kind on this symbol."""
-    newest: dict[Key, tuple[datetime, Decimal]] = {}
+    newest: dict[Contract, tuple[datetime, Decimal]] = {}
     for path in sorted(folder.glob("contracts-*.csv")) if folder.is_dir() else []:
         with path.open(encoding="utf-8", newline="") as file:
             for row in csv.DictReader(file):
-                key, per_stake = _key(row), _per_stake(row)
+                key, per_stake = _contract(row), _per_stake(row)
                 if key is None or per_stake is None or row.get("result") != "Won" or row.get("symbol") != symbol:
                     continue
                 try:
                     bought_at = datetime.fromisoformat(row["bought_at"])
-                except (KeyError, TypeError, ValueError):
+                except (ContractError, TypeError, ValueError):
                     continue
                 if key not in newest or bought_at >= newest[key][0]:
                     newest[key] = (bought_at, per_stake)
     return {key: per_stake for key, (_, per_stake) in newest.items()}
 
 
-def from_export(root: Path, symbol: str) -> tuple[dict[Key, Decimal], dict[Key, str]]:
+def from_export(root: Path, symbol: str) -> tuple[dict[Contract, Decimal], dict[Contract, str]]:
     """Payout per 1.00 of Stake from the bar's Demo price export, and Deriv's reason for each Contract it refused."""
     path = root / f"payouts-export-{symbol}.csv"
-    prices: dict[Key, Decimal] = {}
-    refusals: dict[Key, str] = {}
+    prices: dict[Contract, Decimal] = {}
+    refusals: dict[Contract, str] = {}
     if not path.is_file():
         return prices, refusals
     with path.open(encoding="utf-8", newline="") as file:
         for row in csv.DictReader(file):
-            key, per_stake = _key(row), _per_stake(row)
+            key, per_stake = _contract(row), _per_stake(row)
             if key is None:
                 continue
             if per_stake is not None and not row.get("refusal"):
@@ -143,7 +163,7 @@ def read_table(root: Path, symbol: str) -> PayoutTable:
     table = PayoutTable()
     with table_path(root, symbol).open(encoding="utf-8", newline="") as file:
         for row in csv.DictReader(file):
-            key = _key(row)
+            key = _contract(row)
             if key is None:
                 continue
             if row["source"] == Source.MISSING:
