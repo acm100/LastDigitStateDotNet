@@ -33,7 +33,8 @@ public sealed record DigitContract(ContractType Type, int Digit, int Duration)
 /// <summary>A Contract the Model Strategy would buy: its chance of winning and its expected profit per 1.00 of Stake.</summary>
 public sealed record ContractChoice(DigitContract Contract, double WinProbability, double ExpectedProfit);
 
-public static class ExpectedProfit
+/// <summary>The Model Strategy's choice among the digit Contracts.</summary>
+public static class ContractChoices
 {
     /// <summary>
     /// The priced Contract with the highest expected profit per 1.00 of Stake (the chance of winning times the payout,

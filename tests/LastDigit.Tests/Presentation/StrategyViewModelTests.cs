@@ -835,9 +835,9 @@ public sealed class StrategyViewModelTests : IAsyncDisposable
         [.. Enumerable.Range(0, 10).Select(d => d == digit ? chance : (1 - chance) / 9)];
 
     private FakeDigitModel AModel(double[] probabilities, string symbolCode = "R_100", int duration = 1, string kind = "gru",
-        bool trusted = false)
+        bool trusted = false, bool? gatePassed = null)
     {
-        var model = FakeDigitModel.For(symbolCode, duration, probabilities, kind, trusted);
+        var model = FakeDigitModel.For(symbolCode, duration, probabilities, kind, trusted, gatePassed);
         _models.Models.Add(model);
         return model;
     }
@@ -931,6 +931,17 @@ public sealed class StrategyViewModelTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task A_wrong_Minimum_Edge_does_not_hold_up_the_other_Strategies()
+    {
+        _settings.SetString(SettingKeys.StrategyMinimumEdge, "80");   // remembered from an older window
+
+        await Running();   // the Double Strategy, where the Minimum Edge is not shown
+
+        LiveTick(7);
+        Assert.Single(Deriv.Orders);
+    }
+
+    [Fact]
     public async Task A_model_that_has_not_passed_the_gate_is_refused_on_a_Real_Account()
     {
         PricedTable();
@@ -943,6 +954,20 @@ public sealed class StrategyViewModelTests : IAsyncDisposable
         Assert.Equal("Demo only: this model has not beaten the Break-even Rate", Vm.ValidationError);
         Vm.StartCommand.Execute(null);
         Assert.False(Vm.IsRunning);
+    }
+
+    [Fact]
+    public async Task A_model_that_passed_the_gate_but_did_no_better_than_a_simpler_one_is_refused_on_a_Real_Account()
+    {
+        PricedTable();
+        AModel(Favouring(9, 0.3), trusted: false, gatePassed: true);
+        await Ready(SevenIsRareWithDouble(), Real);
+
+        Vm.Strategy = StrategyKind.Model;
+
+        Assert.False(Vm.CanStart);
+        Assert.Equal("Demo only: a simpler model did as well as this one", Vm.ValidationError);
+        Assert.Contains("the gate passed", Vm.ModelText);
     }
 
     [Fact]
@@ -988,6 +1013,23 @@ public sealed class StrategyViewModelTests : IAsyncDisposable
         Assert.False(Vm.CanStart);
         Assert.Contains("No model fits R_50", Vm.ValidationError);
         Assert.Empty(Vm.ModelTitles);
+    }
+
+    [Fact]
+    public async Task Switching_the_Volatility_index_picks_a_Duration_its_models_cover()
+    {
+        PricedTable();
+        AModel(Favouring(9, 0.3), "R_100", duration: 1);
+        AModel(Favouring(9, 0.3), "R_50", duration: 2);
+        await Ready(SevenIsRareWithDouble());
+        Vm.Strategy = StrategyKind.Model;
+        Assert.Equal(1, Vm.Duration);
+
+        _bar.SelectedSymbol = R50;
+
+        Assert.Equal([2], Vm.Durations);
+        Assert.Equal(2, Vm.Duration);
+        Assert.Equal(["gru model"], Vm.ModelTitles);
     }
 
     [Fact]
@@ -1072,7 +1114,8 @@ public sealed class StrategyViewModelTests : IAsyncDisposable
         Deriv.Win(8.50m, _time.GetUtcNow());
 
         Assert.Equal(StrategyKind.Model, Assert.Single(_recorder.Records).Strategy);
-        Assert.Equal("Model", Assert.Single(Vm.Contracts).StrategyText);
+        var record = Assert.Single(Vm.Contracts);
+        Assert.Equal(("Model", ContractType.Matches, 9, ContractResult.Won), (record.StrategyText, record.Type, record.Digit, record.Result));
         Assert.Contains(_log.Lines, line => line.Contains("Matches 9") && line.Contains("probability 30.0%")
                                             && line.Contains("expected profit +185.0%"));
     }

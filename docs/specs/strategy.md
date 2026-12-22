@@ -142,7 +142,7 @@ A fourth **Strategy**, "Model" in the combo box, specified in docs/specs/model-s
 - **Trigger.** On every live **Tick**, it asks the chosen model of the digit study for each digit's probability, given the features of the bar's **Ticks** up to that one. It buys the priced **Contract** with the best expected profit, if that is at least the **Minimum Edge** of the Stake.
 - **Prices.** Prices come from the study's payout table (`payouts-{symbol}.csv` in the research folder); a **Contract** it doesn't price is never bought.
 - **Choices.** The Differs/Matches toggle is hidden. A Model picker lists the models for the Volatility index and **Duration**, and the Duration choices shrink to those the models cover. The model and the **Minimum Edge** (default 1%, from 0% to 50%) are remembered.
-- **Demo lock.** A model that the study doesn't trust (it failed the gate, or a simpler model did as well) can't start on a Real **Account**: "Demo only: this model has not beaten the Break-even Rate".
+- **Demo lock.** A model that the study doesn't trust can't start on a Real **Account**. If it failed the gate, the message is "Demo only: this model has not beaten the Break-even Rate". If it passed the gate but a simpler model's test log-loss was as low, the message is "Demo only: a simpler model did as well as this one".
 - **Shared.** Everything else is shared with the other Strategies. Records name the strategy "Model", and each buy logs the chosen outcome's probability and the expected profit.
 
 ## Further Notes

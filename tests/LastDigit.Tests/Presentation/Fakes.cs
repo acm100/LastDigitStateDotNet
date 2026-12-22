@@ -274,9 +274,9 @@ internal sealed class FakeDigitModel(ModelDescription description, Func<IReadOnl
 
     /// <summary>A model of <paramref name="kind"/> for <paramref name="symbolCode"/> at <paramref name="duration"/>.</summary>
     public static FakeDigitModel For(string symbolCode, int duration, double[] probabilities, string kind = "gru",
-        bool trusted = false) =>
+        bool trusted = false, bool? gatePassed = null) =>
         new(new ModelDescription(symbolCode, duration, kind, kind + " model", ModelFeatures.Version, trusted,
-                new GateVerdict(trusted, Judged: true, "", []), "a test"),
+                new GateVerdict(gatePassed ?? trusted, Judged: true, "", []), "a test"),
             _ => probabilities);
 }
 

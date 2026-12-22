@@ -39,8 +39,11 @@ public sealed partial class StrategyViewModel : ObservableObject, IDisposable
     /// <summary>How long the feed may stay not live (a quiet spell, a reconnect) before the Strategy Run stops.</summary>
     public static readonly TimeSpan NotLiveGrace = TimeSpan.FromMinutes(1);
 
-    /// <summary>Why Start is refused for a model that hasn't passed the gate, on a Real Account.</summary>
+    /// <summary>Why Start is refused on a Real Account for a model that hasn't passed the gate (story 41).</summary>
     public const string DemoOnly = "Demo only: this model has not beaten the Break-even Rate";
+
+    /// <summary>Why it is refused for a model that passed the gate, but whose test log-loss a simpler model matched.</summary>
+    public const string DemoOnlyNotBetter = "Demo only: a simpler model did as well as this one";
 
     private const decimal MaxMinimumEdge = 50m;
 
@@ -106,8 +109,7 @@ public sealed partial class StrategyViewModel : ObservableObject, IDisposable
 
     /// <summary>The Durations to choose from: 1 to 10, or for the Model Strategy those its models cover.</summary>
     public IReadOnlyList<int> Durations => IsModelStrategy
-        ? [.. _models.Where(m => m.Description.SymbolCode == _bar.SelectedSymbol.Code).Select(m => m.Description.Duration)
-            .Distinct().Order()]
+        ? [.. ModelsForSymbol.Select(m => m.Description.Duration).Distinct().Order()]
         : [.. Enumerable.Range(1, 10)];
 
     public IReadOnlyList<WaitingUnit> WaitingUnits { get; } = [WaitingUnit.Minutes, WaitingUnit.Hours];
@@ -136,10 +138,7 @@ public sealed partial class StrategyViewModel : ObservableObject, IDisposable
                 OnPropertyChanged(nameof(IsContractTypeChoosable));
                 OnPropertyChanged(nameof(StrategyHint));
                 OnPropertyChanged(nameof(IsModelStrategy));
-                OnPropertyChanged(nameof(Durations));
-                if (IsModelStrategy && Durations is [var first, ..] && !Durations.Contains(Duration))
-                    Duration = first;
-                OnModelsChanged();
+                OnDurationsChanged();
                 return;
             }
             OnPropertyChanged();   // let a picker that moved snap back
@@ -179,8 +178,10 @@ public sealed partial class StrategyViewModel : ObservableObject, IDisposable
     // ---- the Model Strategy's model and Minimum Edge ------------------------------------------------
 
     /// <summary>The models for the Volatility index and Duration, simplest first, as the study's ladder.</summary>
-    private IReadOnlyList<IDigitModel> FittingModels =>
-        [.. _models.Where(m => m.Description.SymbolCode == _bar.SelectedSymbol.Code && m.Description.Duration == Duration)];
+    private IReadOnlyList<IDigitModel> FittingModels => [.. ModelsForSymbol.Where(m => m.Description.Duration == Duration)];
+
+    /// <summary>The models trained on the bar's Volatility index.</summary>
+    private IEnumerable<IDigitModel> ModelsForSymbol => _models.Where(m => m.Description.SymbolCode == _bar.SelectedSymbol.Code);
 
     /// <summary>The models to choose from, by their titles; empty when none fits.</summary>
     public IReadOnlyList<string> ModelTitles => [.. FittingModels.Select(m => m.Description.Title)];
@@ -214,6 +215,15 @@ public sealed partial class StrategyViewModel : ObservableObject, IDisposable
     [ObservableProperty]
     public partial string MinimumEdge { get; set; } = "1";
 
+    /// <summary>The Durations to choose from changed: for the Model Strategy, keep the Duration among them.</summary>
+    private void OnDurationsChanged()
+    {
+        OnPropertyChanged(nameof(Durations));
+        if (IsModelStrategy && Durations is [var first, ..] && !Durations.Contains(Duration))
+            Duration = first;
+        OnModelsChanged();
+    }
+
     private void OnModelsChanged()
     {
         OnPropertyChanged(nameof(ModelTitles));
@@ -222,16 +232,22 @@ public sealed partial class StrategyViewModel : ObservableObject, IDisposable
         Validate();
     }
 
-    /// <summary>The payout table of the Volatility index, read again when it changes or a Strategy Run starts.</summary>
-    private IReadOnlyDictionary<DigitContract, decimal> Payouts(bool fresh = false)
+    /// <summary>The payout table of the Volatility index: read when the index changes, and again at each Start.</summary>
+    private IReadOnlyDictionary<DigitContract, decimal> Payouts
     {
-        var code = _bar.SelectedSymbol.Code;
-        if (fresh || code != _payoutsSymbol)
+        get
         {
-            _payouts = _payoutTables.Load(code);
-            _payoutsSymbol = code;
+            if (_bar.SelectedSymbol.Code != _payoutsSymbol)
+                ReloadPayouts();
+            return _payouts;
         }
-        return _payouts;
+    }
+
+    /// <summary>Reads the payout table again, e.g. after <c>digitstudy payouts</c> priced more Contracts.</summary>
+    private void ReloadPayouts()
+    {
+        _payoutsSymbol = _bar.SelectedSymbol.Code;
+        _payouts = _payoutTables.Load(_payoutsSymbol);
     }
 
     /// <summary>The Digit Drought Strategy's Average Period for its Jump Landings: 3, 5, 10 or 20.</summary>
@@ -330,7 +346,7 @@ public sealed partial class StrategyViewModel : ObservableObject, IDisposable
     private void Start()
     {
         if (IsModelStrategy)
-            Payouts(fresh: true);
+            ReloadPayouts();
         Validate();
         if (!CanStart)
             return;
@@ -441,8 +457,7 @@ public sealed partial class StrategyViewModel : ObservableObject, IDisposable
         {
             case nameof(BarViewModel.SelectedSymbol):
                 StopRun("The Volatility index was switched.");
-                OnPropertyChanged(nameof(Durations));
-                OnModelsChanged();
+                OnDurationsChanged();
                 break;
             case nameof(BarViewModel.Status):
                 OnFeedStatus();
@@ -496,13 +511,14 @@ public sealed partial class StrategyViewModel : ObservableObject, IDisposable
         }
         catch (Exception ex)
         {
-            Log.ModelFailed(_logger, ex);
-            StopRun($"The model failed: {ex.Message}");
+            // Only the kind of error: ONNX Runtime's message can name the model's path, and so the user's folder.
+            Log.ModelFailed(_logger, ex.GetType().Name);
+            StopRun($"The model failed ({ex.GetType().Name}).");
             return null;
         }
-        if (ExpectedProfit.Best(probabilities, Payouts(), Duration) is not { } best || (decimal)best.ExpectedProfit < _minimumEdge)
+        if (ContractChoices.Best(probabilities, Payouts, Duration) is not { } best || (decimal)best.ExpectedProfit < _minimumEdge)
             return null;
-        Log.ModelChose(_logger, $"{best.Contract.Type} {best.Contract.Digit}", Percent(best.WinProbability),
+        Log.ModelChose(_logger, best.Contract.ToString(), Percent(best.WinProbability),
             (best.ExpectedProfit >= 0 ? "+" : "−") + Percent(Math.Abs(best.ExpectedProfit)));
         return new Prediction(best.Contract.Type, best.Contract.Digit);
     }
@@ -793,8 +809,6 @@ public sealed partial class StrategyViewModel : ObservableObject, IDisposable
             error = "The Average Period must be 3, 5, 10 or 20.";
         else if (LossLimitEnabled && (!TryParseAmount(LossLimit, out var limit) || limit <= 0))
             error = "Enter a Loss Limit above 0, or switch it off.";
-        else if (!TryParseAmount(MinimumEdge, out var edge) || edge > MaxMinimumEdge)
-            error = "The Minimum Edge must be from 0% to 50%.";
         else if (IsModelStrategy)
             error = ModelError();
 
@@ -815,12 +829,14 @@ public sealed partial class StrategyViewModel : ObservableObject, IDisposable
     private string ModelError()
     {
         var symbol = _bar.SelectedSymbol.Code;
+        if (!TryParseAmount(MinimumEdge, out var edge) || edge > MaxMinimumEdge)
+            return "The Minimum Edge must be from 0% to 50%.";
         if (ChosenModel is not { } model)
             return $"No model fits {symbol} at Duration {Duration}: run the digit study (digitstudy report).";
-        if (!Payouts().Keys.Any(c => c.Duration == Duration))
+        if (!Payouts.Keys.Any(c => c.Duration == Duration))
             return $"No payouts for {symbol} at Duration {Duration}: run digitstudy payouts.";
         if (!model.Description.Trusted && Trade.IsReal)
-            return DemoOnly;
+            return model.Description.Gate.Passed ? DemoOnlyNotBetter : DemoOnly;
         return "";
     }
 
@@ -898,8 +914,8 @@ public sealed partial class StrategyViewModel : ObservableObject, IDisposable
             Message = "Model Strategy chose {Contract}: probability {Probability}, expected profit {ExpectedProfit} of the Stake")]
         public static partial void ModelChose(ILogger logger, string contract, string probability, string expectedProfit);
 
-        [LoggerMessage(Level = LogLevel.Error, Message = "The model failed")]
-        public static partial void ModelFailed(ILogger logger, Exception exception);
+        [LoggerMessage(Level = LogLevel.Error, Message = "The model failed ({Error}): the Strategy stops")]
+        public static partial void ModelFailed(ILogger logger, string error);
 
         [LoggerMessage(Level = LogLevel.Information, Message = "Strategy paused: the feed is not live")]
         public static partial void Paused(ILogger logger);
