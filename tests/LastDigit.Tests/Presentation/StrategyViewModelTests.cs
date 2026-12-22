@@ -634,8 +634,8 @@ public sealed class StrategyViewModelTests : IAsyncDisposable
 
     // ---- Over/Under Strategy ------------------------------------------------------------------
 
-    /// <summary>Every digit of 3–9 twenty times, then 0, 1 and 2 ten times each: 0–2 are the three rarest.</summary>
-    private static int[] LowDigitsAreRarest() =>
+    /// <summary>Every digit of 3–9 twenty times, then 0, 1 and 2 ten times each: 0–2 are the three least frequent.</summary>
+    private static int[] LowDigitsAreLeastFrequent() =>
         [.. Enumerable.Repeat(new[] { 3, 4, 5, 6, 7, 8, 9 }, 20).SelectMany(d => d), .. Enumerable.Repeat(new[] { 0, 1, 2 }, 10).SelectMany(d => d)];
 
     private Task RunningOverUnder(int[] history, Action<StrategyViewModel>? setUp = null) => Running(history, vm =>
@@ -645,9 +645,9 @@ public sealed class StrategyViewModelTests : IAsyncDisposable
     });
 
     [Fact]
-    public async Task The_Over_Under_Strategy_buys_Over_2_when_0_1_and_2_are_the_rarest_digits()
+    public async Task The_Over_Under_Strategy_buys_Over_2_when_0_1_and_2_are_the_least_frequent_digits()
     {
-        await RunningOverUnder(LowDigitsAreRarest());
+        await RunningOverUnder(LowDigitsAreLeastFrequent());
 
         LiveTick(5);   // any digit: the tick's own digit doesn't matter
 
@@ -655,14 +655,14 @@ public sealed class StrategyViewModelTests : IAsyncDisposable
     }
 
     [Fact]
-    public async Task The_Over_Under_Strategy_buys_Under_7_when_7_8_and_9_are_the_rarest_digits()
+    public async Task The_Over_Under_Strategy_buys_Under_7_when_7_8_and_9_are_the_least_frequent_digits()
     {
-        int[] highDigitsAreRarest =
+        int[] highDigitsAreLeastFrequent =
         [
             .. Enumerable.Repeat(new[] { 0, 1, 2, 3, 4, 5, 6 }, 20).SelectMany(d => d),
             .. Enumerable.Repeat(new[] { 7, 8, 9 }, 10).SelectMany(d => d),
         ];
-        await RunningOverUnder(highDigitsAreRarest);
+        await RunningOverUnder(highDigitsAreLeastFrequent);
 
         LiveTick(3);
 
@@ -672,7 +672,7 @@ public sealed class StrategyViewModelTests : IAsyncDisposable
     [Fact]
     public async Task A_tie_with_a_digit_outside_the_three_buys_nothing()
     {
-        // 0, 1, 2 and 5 all ten times: 2 is not rarer than 5.
+        // 0, 1, 2 and 5 all ten times: 2 is not less frequent than 5.
         int[] tied =
         [
             .. Enumerable.Repeat(new[] { 3, 4, 6, 7, 8, 9 }, 20).SelectMany(d => d),
@@ -688,7 +688,7 @@ public sealed class StrategyViewModelTests : IAsyncDisposable
     [Fact]
     public async Task The_Over_Under_Strategy_waits_the_Waiting_Time_like_the_others()
     {
-        await RunningOverUnder(LowDigitsAreRarest(), vm => vm.WaitingTime = "1");
+        await RunningOverUnder(LowDigitsAreLeastFrequent(), vm => vm.WaitingTime = "1");
 
         LiveTick(5);
         Deriv.Win(0.36m, _time.GetUtcNow());
@@ -705,18 +705,20 @@ public sealed class StrategyViewModelTests : IAsyncDisposable
     [Fact]
     public async Task The_Differs_Matches_toggle_is_only_offered_to_the_Strategies_that_use_it()
     {
-        await Ready(LowDigitsAreRarest());
+        await Ready(LowDigitsAreLeastFrequent());
 
         Assert.True(Vm.IsContractTypeChoosable);
         Vm.Strategy = StrategyKind.OverUnder;
         Assert.False(Vm.IsContractTypeChoosable);
+        Assert.False(Vm.IsDoubleStrategy);         // hides the Minimum Absence
+        Assert.False(Vm.IsDigitDroughtStrategy);   // hides the Average Period
         Assert.Contains("Over/Under", Vm.StrategyNameList);
     }
 
     [Fact]
     public async Task Over_Under_Contracts_are_recorded_under_the_Over_Under_Strategy_and_the_choice_is_remembered()
     {
-        await RunningOverUnder(LowDigitsAreRarest());
+        await RunningOverUnder(LowDigitsAreLeastFrequent());
 
         LiveTick(5);
         Deriv.Win(0.36m, _time.GetUtcNow());
@@ -726,5 +728,85 @@ public sealed class StrategyViewModelTests : IAsyncDisposable
         Assert.Equal("Over 2 · 1t", Assert.Single(Vm.Contracts).ContractText);
         using var next = NewWindow();
         Assert.Equal(StrategyKind.OverUnder, next.Strategy);
+    }
+
+    [Fact]
+    public async Task A_tie_on_the_Under_side_buys_nothing_either()
+    {
+        // 7, 8, 9 and 3 all ten times: 7 is not less frequent than 3.
+        int[] tied =
+        [
+            .. Enumerable.Repeat(new[] { 0, 1, 2, 4, 5, 6 }, 20).SelectMany(d => d),
+            .. Enumerable.Repeat(new[] { 7, 8, 9, 3 }, 10).SelectMany(d => d),
+        ];
+        await RunningOverUnder(tied);
+
+        LiveTick(5);
+
+        Assert.Empty(Deriv.Orders);
+    }
+
+    [Theory]
+    [InlineData(50, true)]     // the newest 50 Ticks have no 0, 1 or 2
+    [InlineData(1000, false)]  // over all of them, 0, 1 and 2 are the most frequent
+    public async Task The_Over_Under_Strategy_counts_only_the_Timeline_Length(int timelineLength, bool buys)
+    {
+        int[] history =
+        [
+            .. Enumerable.Repeat(new[] { 0, 1, 2 }, 40).SelectMany(d => d),
+            .. Enumerable.Repeat(new[] { 3, 4, 5, 6, 7, 8, 9 }, 7).SelectMany(d => d),
+        ];
+        await RunningOverUnder(history, _ => _bar.SelectedTimelineLength = timelineLength);
+
+        LiveTick(5);
+
+        Assert.Equal(buys ? 1 : 0, Deriv.Orders.Count);
+    }
+
+    [Fact]
+    public async Task The_Over_Under_Strategy_buys_one_Contract_at_a_time()
+    {
+        await RunningOverUnder(LowDigitsAreLeastFrequent());
+
+        LiveTick(5);
+        LiveTick(6);   // the first Contract is still open
+
+        Assert.Single(Deriv.Orders);
+    }
+
+    [Fact]
+    public async Task The_Over_Under_Strategy_compounds_wins_and_stops_at_the_Loss_Limit()
+    {
+        await RunningOverUnder(LowDigitsAreLeastFrequent(), vm =>
+        {
+            vm.WinCompounding = true;
+            vm.WaitingTime = "1";
+            vm.LossLimit = "1.30";
+        });
+
+        LiveTick(5);
+        Deriv.Win(0.36m, _time.GetUtcNow());
+        Pass(TimeSpan.FromMinutes(1));
+        LiveTick(5);
+        Assert.Equal(1.36m, Deriv.Orders[^1].Stake);
+
+        Deriv.Lose(_time.GetUtcNow());   // net 0.36 − 1.36 = −1.00: still running
+        Assert.True(Vm.IsRunning);
+        Pass(TimeSpan.FromMinutes(1));
+        LiveTick(5);
+        Assert.Equal(1.00m, Deriv.Orders[^1].Stake);
+        Deriv.Lose(_time.GetUtcNow());   // net −2.00: past the Loss Limit
+        Assert.False(Vm.IsRunning);
+    }
+
+    [Fact]
+    public async Task The_first_tick_after_a_quiet_spell_is_acted_on()
+    {
+        await Running();
+
+        _time.Advance(TimeSpan.FromSeconds(6));   // stale: paused
+        LiveTick(7);                               // live again, and ends in the Least Frequent Digit
+
+        Assert.Single(Deriv.Orders);
     }
 }

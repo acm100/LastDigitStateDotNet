@@ -137,7 +137,7 @@ public sealed partial class StrategyViewModel : ObservableObject, IDisposable
     public string StrategyHint => Strategy switch
     {
         StrategyKind.DigitDrought => "buys the least frequent digit unless it is a Jump Landing",
-        StrategyKind.OverUnder => "buys Over 2 when 0–2 are the rarest digits, Under 7 when 7–9 are",
+        StrategyKind.OverUnder => "buys Over 2 when 0–2 are the least frequent digits, Under 7 when 7–9 are",
         _ => "buys the least frequent digit when a tick ends in it after a Double",
     };
 
@@ -354,42 +354,52 @@ public sealed partial class StrategyViewModel : ObservableObject, IDisposable
         if (Trade.HasOpenContract || !Trade.IsOn || _nextAllowedAt is { } at && _time.GetUtcNow() < at)
             return;
 
-        var choice = Strategy switch
+        var prediction = Strategy switch
         {
-            StrategyKind.OverUnder => OverUnderChoice(),
-            StrategyKind.DigitDrought => DigitDroughtDigit() is { } d ? (ChosenType, d) : null,
-            _ => DoubleDigit() is { } d ? (ChosenType, d) : ((ContractType, int)?)null,
+            StrategyKind.OverUnder => OverUnderPrediction(),
+            StrategyKind.DigitDrought => DigitDroughtDigit() is { } d ? new Prediction(ChosenType, d) : null,
+            _ => DoubleDigit() is { } d ? new Prediction(ChosenType, d) : null,
         };
-        if (choice is not var (type, digit))
+        if (prediction is null)
             return;
-        _ = BuyAsync(new ContractOrder(_bar.SelectedSymbol.Code, type, digit, Duration, _nextStake));
+        _ = BuyAsync(new ContractOrder(_bar.SelectedSymbol.Code, prediction.Type, prediction.Digit, Duration, _nextStake));
     }
+
+    /// <summary>What a Strategy wants to buy on this Tick: the contract type and the predicted digit.</summary>
+    private sealed record Prediction(ContractType Type, int Digit);
 
     /// <summary>The Differs/Matches toggle's contract type, used by the Double and Digit Drought Strategies.</summary>
     private ContractType ChosenType => IsMatches ? ContractType.Matches : ContractType.Differs;
 
     /// <summary>
-    /// The Over/Under Strategy's Contract for the newest Tick, or null: Over 2 when 0, 1 and 2 are each rarer than every
-    /// other digit over the newest Timeline Length Ticks, Under 7 when 7, 8 and 9 are. A tie with another digit fails.
+    /// The Over/Under Strategy's Contract for the newest Tick, or null: Over 2 when 0, 1 and 2 are each less frequent
+    /// than every other digit over the newest Timeline Length Ticks, Under 7 when 7, 8 and 9 are. A tie fails.
     /// </summary>
-    private (ContractType, int)? OverUnderChoice()
+    private Prediction? OverUnderPrediction()
     {
         var ticks = _bar.Timeline.Ticks;
-        var span = Math.Min(_bar.SelectedTimelineLength, ticks.Count);
-        if (span == 0)
+        var newest = Math.Min(_bar.SelectedTimelineLength, ticks.Count);
+        if (newest == 0)
             return null;
-        var counts = new int[10];
-        for (var i = ticks.Count - span; i < ticks.Count; i++)
-            counts[ticks[i].LastDigit]++;
-        if (AreRarest(counts, 0, 2))
-            return (ContractType.Over, 2);
-        if (AreRarest(counts, 7, 9))
-            return (ContractType.Under, 7);
+        var counts = DigitCounts(ticks, ticks.Count - newest, ticks.Count);
+        if (AreLeastFrequent(counts, 0, 2))
+            return new Prediction(ContractType.Over, 2);
+        if (AreLeastFrequent(counts, 7, 9))
+            return new Prediction(ContractType.Under, 7);
         return null;
     }
 
-    /// <summary>Whether every digit from <paramref name="first"/> to <paramref name="last"/> is rarer than every other digit.</summary>
-    private static bool AreRarest(int[] counts, int first, int last)
+    /// <summary>How many Ticks in [<paramref name="from"/>, <paramref name="to"/>) end in each digit 0–9.</summary>
+    private static int[] DigitCounts(IReadOnlyList<Tick> ticks, int from, int to)
+    {
+        var counts = new int[10];
+        for (var i = from; i < to; i++)
+            counts[ticks[i].LastDigit]++;
+        return counts;
+    }
+
+    /// <summary>Whether every digit from <paramref name="first"/> to <paramref name="last"/> is less frequent than every other digit.</summary>
+    private static bool AreLeastFrequent(int[] counts, int first, int last)
     {
         var mostInside = 0;
         var leastOutside = int.MaxValue;
@@ -512,9 +522,7 @@ public sealed partial class StrategyViewModel : ObservableObject, IDisposable
     /// <summary>The digit with the fewest Ticks in [<paramref name="from"/>, <paramref name="to"/>); the smallest on a tie.</summary>
     private static int LeastFrequentDigit(IReadOnlyList<Tick> ticks, int from, int to)
     {
-        var counts = new int[10];
-        for (var i = from; i < to; i++)
-            counts[ticks[i].LastDigit]++;
+        var counts = DigitCounts(ticks, from, to);
         var least = 0;
         for (var d = 1; d < 10; d++)
         {
