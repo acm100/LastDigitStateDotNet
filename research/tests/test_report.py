@@ -1,15 +1,18 @@
 """The first report (ticket 03): the chance baseline over the collected Ticks, judged by the gate, in markdown."""
 
+import json
 import random
 import re
 from datetime import date
 from decimal import Decimal
 
 from digitstudy.collector import DAY_SECONDS, DayStore, Tick, utc_midnight
+from digitstudy.models import Training
 from digitstudy.payouts import OFFERED, Contract, build_table
 from digitstudy.report import contracts_text, study_report
 
 DAYS = [date(2026, 12, 1), date(2026, 12, 2)]
+FAST = Training(epochs=1, most_rows=5_000)
 
 
 def collected(root, symbol="R_100"):
@@ -41,7 +44,8 @@ def test_the_study_report_states_its_verdict_plainly(tmp_path):
     collected(root)
     priced(root, tmp_path)
 
-    path = study_report(root=root, symbol="R_100", reports=reports, today=date(2026, 12, 22))
+    path = study_report(root=root, symbol="R_100", reports=reports, today=date(2026, 12, 22), training=FAST,
+                        models=tmp_path / "models")
 
     assert path == reports / "2026-12-22-study-R_100.md"
     text = path.read_text(encoding="utf-8")
@@ -62,7 +66,8 @@ def test_the_report_holds_no_personal_data(tmp_path):
     collected(root)
     priced(root, tmp_path)
 
-    text = study_report(root=root, symbol="R_100", reports=reports, today=date(2026, 12, 22)).read_text(
+    text = study_report(root=root, symbol="R_100", reports=reports, today=date(2026, 12, 22), training=FAST,
+                        models=tmp_path / "models").read_text(
         encoding="utf-8")
 
     assert "private-data-folder" not in text and str(tmp_path) not in text
@@ -77,7 +82,8 @@ def test_a_Duration_without_payouts_is_reported_as_not_judged_and_the_verdict_sa
         "contract_type,digit,duration,stake,ask_price,payout,refusal\n" + "\n".join(rows) + "\n", encoding="utf-8")
     build_table(trades_folder=tmp_path / "no-trades", root=root, symbol="R_100")
 
-    text = study_report(root=root, symbol="R_100", reports=reports, today=date(2026, 12, 22)).read_text(
+    text = study_report(root=root, symbol="R_100", reports=reports, today=date(2026, 12, 22), training=FAST,
+                        models=tmp_path / "models").read_text(
         encoding="utf-8")
 
     assert "**Not judged:** no payouts for this Duration yet." in text
@@ -92,7 +98,8 @@ def test_each_Strategy_is_replayed_per_Duration_and_setting_with_its_win_rate_p_
     collected(root)
     priced(root, tmp_path)
 
-    text = study_report(root=root, symbol="R_100", reports=reports, today=date(2026, 12, 22)).read_text(encoding="utf-8")
+    text = study_report(root=root, symbol="R_100", reports=reports, today=date(2026, 12, 22), training=FAST,
+                        models=tmp_path / "models").read_text(encoding="utf-8")
 
     for title in ("Double Strategy, Duration 1, Differs, Timeline Length 1000, Minimum Absence 5, Waiting Time 1 minute",
                   "Digit Drought Strategy, Duration 2, Matches, Timeline Length 1000, Average Period 20, Waiting Time 1 "
@@ -110,3 +117,26 @@ def test_unpriced_Contracts_are_named_compactly():
     assert contracts_text({Contract("Matches", d, 1) for d in range(10)} | {Contract("Over", 2, 1)}) == "Matches 0–9, Over 2"
     assert contracts_text({Contract("Differs", 3, 2), Contract("Differs", 5, 2), Contract("Under", 7, 2)}) == (
         "Differs 3, Differs 5, Under 7")
+
+
+def test_every_model_has_a_verdict_for_both_Durations_and_is_saved_for_the_bar(tmp_path):
+    root, reports, models = tmp_path / "private-data-folder", tmp_path / "reports", tmp_path / "models"
+    collected(root)
+    priced(root, tmp_path)
+
+    text = study_report(root=root, symbol="R_100", reports=reports, today=date(2026, 12, 22), training=FAST,
+                        models=models).read_text(encoding="utf-8")
+
+    for title in ("Frequency counts", "Logistic model on the features", "GRU over the last 100 digits"):
+        for duration in (1, 2):
+            section = text[text.index(f"### {title}, Duration {duration}\n"):]
+            section = section[:section.index("\n### ")]
+            assert "**The gate:** failed." in section                  # random digits: nothing to learn
+            assert "**Test log-loss** per period" in section
+            assert "**Beats the simpler models:** no" in section
+    saved = sorted(path.name for path in models.iterdir())
+    assert saved == sorted(f"R_100-{d}t-{m}.{ext}" for d in (1, 2) for m in ("frequency", "logistic", "gru")
+                           for ext in ("json", "onnx"))
+    described = json.loads((models / "R_100-1t-gru.json").read_text(encoding="utf-8"))
+    assert described["gate"]["passed"] is False and described["gate"]["judged"] is True
+    assert len(described["gate"]["periods"]) == 3 and described["report"] == "2026-12-22-study-R_100.md"

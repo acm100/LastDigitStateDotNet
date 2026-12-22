@@ -65,3 +65,16 @@ The report, `YYYY-MM-DD-study-R_100.md`, goes to `research/reports/` and is comm
 - the last 100 **Last Digits**.
 
 The bar computes the same in `LastDigit.Core/ModelFeatures.cs` (ADR 0005). `feature-test-vectors.json` holds hand-checked cases that both test suites must reproduce exactly. Change a feature and you must bump the feature version in all three places.
+
+## The model ladder and the model files
+
+`digitstudy report` also trains the model ladder for **Durations** 1 and 2, on the training **Ticks** only (`models.py`, `ladder.py`):
+- **frequency counts:** a softmax over the **Digit Frequencies** at 50, 100, 250 and 1000 **Ticks**;
+- **a logistic model** on the indicators: frequencies, **Doubles**, **Ticks** since each digit, **Jump Volatility** and price changes;
+- **a small GRU** over the last 100 **Last Digits**.
+
+Each predicts the ten digit probabilities on every test **Tick** and goes through the gate as the chance baseline does. A model counts only if it also beats every simpler model (the chance baseline first): it needs a lower test log-loss than each of them in all three test periods. The report shows each model's log-loss beside chance's ln 10 = 2.3026.
+
+Every model is saved for the bar in `%LOCALAPPDATA%\LastDigit\models\`, as `R_100-1t-logistic.onnx` and so on. Each takes `features` [rows, 175] and gives `probabilities` [rows, 10], and ONNX Runtime is checked against PyTorch on the test vectors. Beside each is a `.json` description: symbol, **Duration**, feature version, the gate result with each period's win rate and p-value, whether it beat the simpler models, and the report's name. A model that failed the gate says so.
+
+`uv run digitstudy fixture` writes the tiny model the bar's tests load (`tests/LastDigit.Tests/Fixtures`).
