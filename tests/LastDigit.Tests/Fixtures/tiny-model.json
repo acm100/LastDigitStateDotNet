@@ -7,6 +7,7 @@
  "feature_size": 175,
  "input": "features",
  "output": "probabilities",
+ "trusted": false,
  "gate": {
   "passed": false,
   "judged": true,
@@ -39,7 +40,7 @@
    }
   ]
  },
- "beats_simpler_models": false,
+ "lower_log_loss_than_simpler_models": false,
  "training": {
   "first": "1970-01-01T00:00:00+00:00",
   "last": "1970-01-01T00:01:58+00:00"

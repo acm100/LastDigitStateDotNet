@@ -1,15 +1,15 @@
-"""The model ladder through the gate, and its models exported for the bar (ticket 06).
+"""The model ladder through the gate, and its models exported for the bar (docs/specs/model-strategy.md, "Target and
+model ladder").
 
 For each Duration, every model in the ladder is trained on the training Ticks only, predicts each test Tick, and is
-judged by the gate. A model counts only if it also beats every simpler model (the chance baseline first): its test
-log-loss must be lower than each of theirs in all three test periods. Every trained model is saved as an ONNX file plus
+judged by the gate. A model is trusted only if it passes the gate and also beats every simpler model (the chance
+baseline first): its test log-loss must be lower than each of theirs in all three test periods. Every trained model is saved as an ONNX file plus
 a JSON description in the models folder (docs/specs/model-strategy.md, "Model files").
 """
 
 from __future__ import annotations
 
 import json
-import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
@@ -19,17 +19,19 @@ from pathlib import Path
 import numpy as np
 import onnxruntime
 import torch
-from torch import nn
 
 from digitstudy.collector import Tick, default_root, last_digit, write_atomically
 from digitstudy.feature_matrix import feature_matrix
 from digitstudy.features import FEATURE_VERSION, SIZE, features
 from digitstudy.gate import MINIMUM_EDGE, GateResult, PeriodResult, judge_contracts
-from digitstudy.models import LADDER, FrequencyModel, Training, log_loss, predict, train
+from digitstudy.models import (CHANCE_LOG_LOSS, LADDER, FrequencyModel, LadderModel, Training, log_loss, predict,
+                               train)
 from digitstudy.payouts import Contract
 from digitstudy.split import Split, split
 
 VECTORS = Path(__file__).resolve().parents[2] / "feature-test-vectors.json"
+FIXTURE = Path(__file__).resolve().parents[3] / "tests" / "LastDigit.Tests" / "Fixtures"
+NOT_PRICED = "no payouts for this Duration yet"
 CHUNK = 200_000
 ONNX_TOLERANCE = 1e-5
 
@@ -69,18 +71,22 @@ def judge_predictions(predictions: Sequence[torch.Tensor], outcomes_by_period: S
     return GateResult(tuple(periods))
 
 
-def vector_features() -> torch.Tensor:
-    """The features of each test vector case's newest Tick: what an exported model is checked on."""
-    vectors = json.loads(VECTORS.read_text(encoding="utf-8"))
-    rows = []
-    for case in vectors["cases"]:
+def vector_cases() -> tuple[list[str], torch.Tensor]:
+    """Each test vector case's name and the features of its newest Tick: what an exported model is checked on."""
+    names, rows = [], []
+    for case in json.loads(VECTORS.read_text(encoding="utf-8"))["cases"]:
         quotes = [Decimal(q) for s in case["segments"] for _ in range(s["times"]) for q in s["quotes"]]
         ticks = [Tick(i, q, last_digit(q, case["pip_size"])) for i, q in enumerate(quotes)]
+        names.append(case["name"])
         rows.append(features(ticks, case["pip_size"], case.get("newest", len(ticks) - 1)))
-    return torch.tensor(rows, dtype=torch.float32)
+    return names, torch.tensor(rows, dtype=torch.float32)
 
 
-def export_onnx(model: nn.Module, path: Path) -> None:
+def vector_features() -> torch.Tensor:
+    return vector_cases()[1]
+
+
+def export_onnx(model: LadderModel, path: Path) -> None:
     """Saves the model as one ONNX file taking "features" [rows, 175] and giving "probabilities" [rows, 10], and checks
     that ONNX Runtime gives PyTorch's probabilities on the test vectors' features."""
     model.eval()
@@ -102,9 +108,13 @@ def _period_json(period: PeriodResult) -> dict:
             "break_even_rate": round(period.break_even_rate, 6), "p_value": period.p_value, "passed": period.passed}
 
 
-def description(*, symbol: str, duration: int, model: nn.Module, gate_result: GateResult | None, not_judged: str,
-                beats_simpler: bool, parts: Split, report: str, written: date) -> dict:
-    """The JSON description that goes with a model file: what it is for and whether the gate trusts it."""
+def description(*, symbol: str, duration: int, model: LadderModel, gate_result: GateResult | None, not_judged: str,
+                lower_log_loss: bool, parts: Split, report: str, written: date) -> dict:
+    """
+    The JSON description that goes with a model file: what it is for and whether it is trusted. "trusted" is what the
+    bar goes by: the gate passed and the test log-loss is lower than every simpler model's.
+    """
+    passed = gate_result is not None and gate_result.passed
     def utc(seconds: int) -> str:
         return datetime.fromtimestamp(seconds, timezone.utc).isoformat()
     return {
@@ -116,14 +126,15 @@ def description(*, symbol: str, duration: int, model: nn.Module, gate_result: Ga
         "feature_size": SIZE,
         "input": "features",
         "output": "probabilities",
+        "trusted": passed and lower_log_loss,
         "gate": {
-            "passed": gate_result is not None and gate_result.passed,
+            "passed": passed,
             "judged": gate_result is not None,
             "not_judged": not_judged,
             "minimum_edge": MINIMUM_EDGE,
             "periods": [_period_json(p) for p in gate_result.periods] if gate_result is not None else [],
         },
-        "beats_simpler_models": beats_simpler,
+        "lower_log_loss_than_simpler_models": lower_log_loss,
         "training": {"first": utc(parts.training[0].quote_time), "last": utc(parts.training[-1].quote_time)},
         "test_periods": [{"first": utc(p[0].quote_time), "last": utc(p[-1].quote_time)} for p in parts.tests],
         "report": report,
@@ -131,7 +142,7 @@ def description(*, symbol: str, duration: int, model: nn.Module, gate_result: Ga
     }
 
 
-def write_model(folder: Path, stem: str, model: nn.Module, describing: dict) -> Path:
+def write_model(folder: Path, stem: str, model: LadderModel, describing: dict) -> Path:
     """`stem`.onnx and `stem`.json in `folder`; returns the ONNX file's path."""
     onnx_path = folder / f"{stem}.onnx"
     export_onnx(model, onnx_path)
@@ -142,12 +153,20 @@ def write_model(folder: Path, stem: str, model: nn.Module, describing: dict) -> 
 @dataclass(frozen=True)
 class LadderStep:
     """One model of the ladder at one Duration: its gate result, its test log-loss per period and the comparison."""
-    model: nn.Module
+    model: LadderModel
     duration: int
     result: GateResult | None   # None: not judged (no payouts for the Duration)
     not_judged: str
     log_losses: tuple[float, ...]
-    beats_simpler: bool
+    lower_log_loss: bool        # lower than every simpler model's in every test period
+
+    @property
+    def trusted(self) -> bool:
+        return self.result is not None and self.result.passed and self.lower_log_loss
+
+    @property
+    def stem(self) -> str:
+        return f"{self.duration}t-{self.model.name}"
 
 
 def climb(*, parts: Split, spacing: int, duration: int,
@@ -163,26 +182,33 @@ def climb(*, parts: Split, spacing: int, duration: int,
         bounds.append((start, start + len(period)))
         start += len(period)
 
-    simpler = [tuple(math.log(10) for _ in parts.tests)]   # the chance baseline's log-loss in each test period
+    simpler = [tuple(CHANCE_LOG_LOSS for _ in parts.tests)]   # the chance baseline's log-loss in each test period
     steps = []
     for make in LADDER:
+        torch.manual_seed(training.seed)   # the starting weights too, so a run doesn't depend on what ran before
         model = train(make(), matrix[rows], targets, training)
         predictions = [predict(model, matrix[a:b]) for a, b in bounds]
         losses = tuple(log_loss(p, o) for p, o in zip(predictions, settled))
         result = judge_predictions(predictions, settled, payouts) if payouts else None
         lower = all(loss < min(other[i] for other in simpler) for i, loss in enumerate(losses))
-        steps.append(LadderStep(model, duration, result, "" if payouts else "no payouts for this Duration yet",
-                                losses, result is not None and result.passed and lower))
+        steps.append(LadderStep(model, duration, result, "" if payouts else NOT_PRICED, losses, lower))
         simpler.append(losses)
     return steps
 
 
-FIXTURE = Path(__file__).resolve().parents[3] / "tests" / "LastDigit.Tests" / "Fixtures"
+def save_ladder(folder: Path, steps: Sequence[LadderStep], *, symbol: str, parts: Split, report: str,
+                written: date) -> None:
+    """Every step's model as {symbol}-{stem}.onnx plus its JSON description, in the models folder."""
+    for step in steps:
+        write_model(folder, f"{symbol}-{step.stem}", step.model, description(
+            symbol=symbol, duration=step.duration, model=step.model, gate_result=step.result,
+            not_judged=step.not_judged, lower_log_loss=step.lower_log_loss, parts=parts, report=report,
+            written=written))
 
 
 def write_fixture(folder: Path = FIXTURE) -> None:
     """
-    A tiny model for the bar's model-loader tests (ticket 07): a frequency model with fixed random weights, its
+    A tiny model for the bar's model-loader tests (the spec's "Model files"): a frequency model with fixed random weights, its
     description (it failed the gate) and its probabilities on the test vectors' features, which the bar must reproduce.
     """
     torch.manual_seed(20261222)
@@ -192,12 +218,12 @@ def write_fixture(folder: Path = FIXTURE) -> None:
     ticks = [Tick(2 * i, Decimal(f"100.0{i % 10}"), i % 10) for i in range(100)]
     failed = GateResult(tuple(PeriodResult(10_000, 9_000, 1 / 1.09, 1.0) for _ in range(3)))
     write_model(folder, "tiny-model", model, description(
-        symbol="R_100", duration=1, model=model, gate_result=failed, not_judged="", beats_simpler=False,
+        symbol="R_100", duration=1, model=model, gate_result=failed, not_judged="", lower_log_loss=False,
         parts=split(ticks), report="a test fixture, not a study result", written=date(2026, 12, 22)))
-    vectors = json.loads(VECTORS.read_text(encoding="utf-8"))
+    names, example = vector_cases()
     with torch.no_grad():
-        probabilities = model(vector_features()).tolist()
+        probabilities = model(example).tolist()
     expected = {"about": "tiny-model.onnx's probabilities for each test vector case's newest Tick "
                          "(research/feature-test-vectors.json); written by `digitstudy fixture`.",
-                "cases": [{"name": case["name"], "probabilities": p} for case, p in zip(vectors["cases"], probabilities)]}
+                "cases": [{"name": name, "probabilities": p} for name, p in zip(names, probabilities)]}
     write_atomically(folder / "tiny-model.expected.json", json.dumps(expected, indent=1) + "\n")

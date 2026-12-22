@@ -133,7 +133,7 @@ def test_every_model_has_a_verdict_for_both_Durations_and_is_saved_for_the_bar(t
             section = section[:section.index("\n### ")]
             assert "**The gate:** failed." in section                  # random digits: nothing to learn
             assert "**Test log-loss** per period" in section
-            assert "**Beats the simpler models:** no" in section
+            assert "**Lower test log-loss than every simpler model, in every period:** " in section
     saved = sorted(path.name for path in models.iterdir())
     assert saved == sorted(f"R_100-{d}t-{m}.{ext}" for d in (1, 2) for m in ("frequency", "logistic", "gru")
                            for ext in ("json", "onnx"))

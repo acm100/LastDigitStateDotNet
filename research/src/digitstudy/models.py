@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from typing import ClassVar
 
 import torch
 from torch import nn
@@ -25,57 +26,70 @@ def _columns(name: str) -> slice:
     raise KeyError(name)
 
 
-HELD = _columns("held")
-COUNTS = [_columns(f"digit_counts_{n}") for n in FREQUENCY_LENGTHS]
-DOUBLES = _columns("doubles_100")
-SINCE = _columns("ticks_since")
-JUMPS = _columns("jump_volatility")
-CHANGES = _columns("price_changes_10")
-LAST_DIGITS = _columns("last_digits_100")
+def _width(columns: slice) -> int:
+    return columns.stop - columns.start
+
+
+HELD_COLUMN = _columns("held")
+COUNT_COLUMNS = [_columns(f"digit_counts_{n}") for n in FREQUENCY_LENGTHS]
+DOUBLE_COLUMNS = _columns("doubles_100")
+SINCE_COLUMNS = _columns("ticks_since")
+JUMP_COLUMNS = _columns("jump_volatility")
+CHANGE_COLUMNS = _columns("price_changes_10")
+LAST_DIGIT_COLUMNS = _columns("last_digits_100")
+FREQUENCY_WIDTH = sum(_width(columns) for columns in COUNT_COLUMNS)
+INDICATOR_WIDTH = FREQUENCY_WIDTH + sum(_width(c) for c in (DOUBLE_COLUMNS, SINCE_COLUMNS, JUMP_COLUMNS, CHANGE_COLUMNS))
 CHANGE_SCALE = 100.0  # pips: R_100 moves a few dozen pips a Tick
+CHANCE_LOG_LOSS = math.log(10)   # every digit 10%: the chance baseline's log-loss
 
 
 def digit_frequencies(features: torch.Tensor) -> torch.Tensor:
     """The Digit Frequencies over 50, 100, 250 and 1000 Ticks (each count over the Ticks it covers): 40 values."""
-    held = features[:, HELD]
+    held = features[:, HELD_COLUMN]
     return torch.cat([features[:, columns] / torch.clamp(held, max=float(n))
-                      for columns, n in zip(COUNTS, FREQUENCY_LENGTHS)], dim=1)
+                      for columns, n in zip(COUNT_COLUMNS, FREQUENCY_LENGTHS)], dim=1)
 
 
-class FrequencyModel(nn.Module):
+class LadderModel(nn.Module):
+    """A model of the ladder: the 175 features in, ten digit probabilities out; named for its files and the report."""
+    name: ClassVar[str]
+    title: ClassVar[str]
+
+
+class FrequencyModel(LadderModel):
     """Frequency counts: a softmax over the Digit Frequencies at the four Timeline Lengths."""
     name = "frequency"
     title = "Frequency counts"
 
     def __init__(self) -> None:
         super().__init__()
-        self.linear = nn.Linear(40, 10)
+        self.linear = nn.Linear(FREQUENCY_WIDTH, 10)
 
     def forward(self, features: torch.Tensor) -> torch.Tensor:
         return torch.softmax(self.linear(digit_frequencies(features)), dim=1)
 
 
-class LogisticModel(nn.Module):
+class LogisticModel(LadderModel):
     """A logistic model on the indicators: frequencies, Doubles, Ticks since each digit, Jump Volatility, price changes."""
     name = "logistic"
     title = "Logistic model on the features"
 
     def __init__(self) -> None:
         super().__init__()
-        self.linear = nn.Linear(40 + 10 + 10 + 4 + 10, 10)
+        self.linear = nn.Linear(INDICATOR_WIDTH, 10)
 
     def forward(self, features: torch.Tensor) -> torch.Tensor:
         indicators = torch.cat([
             digit_frequencies(features),
-            features[:, DOUBLES] / 10.0,
-            features[:, SINCE] / 100.0,
-            features[:, JUMPS] / 9.0,
-            features[:, CHANGES] / CHANGE_SCALE,
+            features[:, DOUBLE_COLUMNS] / 10.0,
+            features[:, SINCE_COLUMNS] / 100.0,
+            features[:, JUMP_COLUMNS] / 9.0,
+            features[:, CHANGE_COLUMNS] / CHANGE_SCALE,
         ], dim=1)
         return torch.softmax(self.linear(indicators), dim=1)
 
 
-class GruModel(nn.Module):
+class GruModel(LadderModel):
     """A small GRU over the last 100 Last Digits (one-hot; a digit not yet held is all zeros)."""
     name = "gru"
     title = "GRU over the last 100 digits"
@@ -86,13 +100,13 @@ class GruModel(nn.Module):
         self.linear = nn.Linear(hidden, 10)
 
     def forward(self, features: torch.Tensor) -> torch.Tensor:
-        digits = features[:, LAST_DIGITS]
+        digits = features[:, LAST_DIGIT_COLUMNS]
         one_hot = (digits.unsqueeze(-1) == torch.arange(10, dtype=features.dtype)).to(features.dtype)
         _, last = self.gru(one_hot)
         return torch.softmax(self.linear(last[-1]), dim=1)
 
 
-LADDER: tuple[type[nn.Module], ...] = (FrequencyModel, LogisticModel, GruModel)
+LADDER: tuple[type[LadderModel], ...] = (FrequencyModel, LogisticModel, GruModel)
 
 
 @dataclass(frozen=True)
@@ -101,11 +115,11 @@ class Training:
     epochs: int = 2
     batch_size: int = 1024
     learning_rate: float = 0.003
-    most_rows: int = 400_000   # a random sample of the training Ticks, if there are more
+    most_rows: int = 400_000   # trained on a random sample of this many training Ticks, if there are more
     seed: int = 7
 
 
-def train(model: nn.Module, features: torch.Tensor, targets: torch.Tensor, training: Training) -> nn.Module:
+def train(model: LadderModel, features: torch.Tensor, targets: torch.Tensor, training: Training) -> LadderModel:
     """Fits the model to predict each target digit from its features. Rows are training Ticks only."""
     generator = torch.Generator().manual_seed(training.seed)
     torch.manual_seed(training.seed)
@@ -128,7 +142,7 @@ def train(model: nn.Module, features: torch.Tensor, targets: torch.Tensor, train
 
 
 @torch.no_grad()
-def predict(model: nn.Module, features: torch.Tensor, batch_size: int = 8192) -> torch.Tensor:
+def predict(model: LadderModel, features: torch.Tensor, batch_size: int = 8192) -> torch.Tensor:
     """Ten probabilities per row (float64)."""
     model.eval()
     return torch.cat([model(features[start:start + batch_size].float()).double()
@@ -144,4 +158,4 @@ def log_loss(probabilities: torch.Tensor, outcomes: list[int | None]) -> float:
     return float(-torch.log(chosen.clamp(min=1e-12)).mean())
 
 
-assert SIZE == LAST_DIGITS.stop
+assert SIZE == LAST_DIGIT_COLUMNS.stop

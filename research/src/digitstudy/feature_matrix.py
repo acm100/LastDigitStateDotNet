@@ -1,4 +1,5 @@
-"""The features of many Ticks at once, for training and judging the models (ticket 06).
+"""The features of many Ticks at once, for training and judging the models (docs/specs/model-strategy.md,
+"Target and model ladder").
 
 features.features() is the definition, one Tick at a time, as the bar computes it; this computes the same values for a
 whole range of Ticks with cumulative sums, fast enough for a million Ticks. tests/test_feature_matrix.py holds it to
