@@ -85,6 +85,10 @@ internal sealed class FakeAppWindows : IAppWindows
     public int JumpVolatilityShown { get; private set; }
 
     public void ShowJumpVolatility() => JumpVolatilityShown++;
+
+    public int LoginShown { get; private set; }
+
+    public void ShowLogin() => LoginShown++;
 }
 
 internal sealed class FakeClipboard : IClipboardService

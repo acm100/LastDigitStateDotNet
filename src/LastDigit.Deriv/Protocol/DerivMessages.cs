@@ -32,6 +32,9 @@ public sealed record TickMessage(
     int? PipDecimals,
     string? SubscriptionId) : DerivMessage(ReqId);
 
+/// <summary>The Active Account's balance, in reply to <c>balance</c> and on every change while subscribed.</summary>
+public sealed record BalanceMessage(int? ReqId, decimal Balance, string? Currency) : DerivMessage(ReqId);
+
 public sealed record PongMessage(int? ReqId) : DerivMessage(ReqId);
 
 public sealed record ForgetAllMessage(int? ReqId) : DerivMessage(ReqId);

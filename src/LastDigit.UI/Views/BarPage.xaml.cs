@@ -9,12 +9,16 @@ public partial class BarPage : ContentPage
     private readonly ILogger<BarPage> _logger;
     private bool _started;
 
-    public BarPage(BarViewModel viewModel, ILogger<BarPage> logger)
+    private readonly TradeModeViewModel _trade;
+
+    public BarPage(BarViewModel viewModel, TradeModeViewModel trade, ILogger<BarPage> logger)
     {
         _viewModel = viewModel;
+        _trade = trade;
         _logger = logger;
         InitializeComponent();
         BindingContext = viewModel;
+        TradeArea.BindingContext = trade;
         Loaded += OnLoaded;
     }
 
@@ -38,6 +42,8 @@ public partial class BarPage : ContentPage
     private void OnShowFrequencyHistoryClicked(object? sender, EventArgs e) => _viewModel.ShowFrequencyHistoryCommand.Execute(null);
 
     private void OnShowJumpVolatilityClicked(object? sender, EventArgs e) => _viewModel.ShowJumpVolatilityCommand.Execute(null);
+
+    private void OnToggleTradeModeClicked(object? sender, EventArgs e) => _trade.ToggleCommand.Execute(null);
 
     private void OnShowLogClicked(object? sender, EventArgs e) => _viewModel.ShowLogCommand.Execute(null);
 

@@ -44,6 +44,14 @@ public static class DerivRequests
         w.WriteNumber("req_id", reqId);
     });
 
+    /// <summary>The Active Account's balance, then a message on every change.</summary>
+    public static string BalanceAndSubscribe(int reqId) => Write(w =>
+    {
+        w.WriteNumber("balance", 1);
+        w.WriteNumber("subscribe", 1);
+        w.WriteNumber("req_id", reqId);
+    });
+
     public static string Ping(int reqId) => Write(w =>
     {
         w.WriteNumber("ping", 1);

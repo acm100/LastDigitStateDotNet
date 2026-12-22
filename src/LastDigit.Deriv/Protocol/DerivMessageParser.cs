@@ -42,6 +42,7 @@ public static class DerivMessageParser
             "active_symbols" => ParseActiveSymbols(root, reqId),
             "history" => ParseHistory(root, reqId),
             "tick" => ParseTick(root, reqId),
+            "balance" => ParseBalance(root, reqId),
             "ping" => new PongMessage(reqId),
             "forget_all" => new ForgetAllMessage(reqId),
             _ => new UnknownMessage(reqId, msgType),
@@ -98,6 +99,21 @@ public static class DerivMessageParser
             Quote: ReadPrice(tick.GetProperty("quote")),
             PipDecimals: ReadPipDecimals(tick),
             SubscriptionId: ReadSubscriptionId(root) ?? (tick.TryGetProperty("id", out var id) ? id.GetString() : null));
+    }
+
+    /// <summary>
+    /// <c>{"balance": {"balance": 123.45, "currency": "USD"}}</c>; the docs do not show the options endpoint's exact
+    /// shape yet, so a bare number under <c>balance</c> is accepted too.
+    /// </summary>
+    private static BalanceMessage ParseBalance(JsonElement root, int? reqId)
+    {
+        var balance = root.GetProperty("balance");
+        if (balance.ValueKind == JsonValueKind.Object)
+        {
+            return new BalanceMessage(reqId, ReadPrice(balance.GetProperty("balance")),
+                balance.TryGetProperty("currency", out var c) ? c.GetString() : null);
+        }
+        return new BalanceMessage(reqId, ReadPrice(balance), null);
     }
 
     /// <summary>Prices normally arrive as JSON numbers, but accept numeric strings too.</summary>

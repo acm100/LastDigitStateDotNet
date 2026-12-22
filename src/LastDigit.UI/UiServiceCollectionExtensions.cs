@@ -36,6 +36,13 @@ public static class UiServiceCollectionExtensions
         services.AddTransient<FrequencyHistoryPage>();
         services.AddTransient<JumpVolatilityViewModel>();     // one per open window; disposed when it closes
         services.AddTransient<JumpVolatilityPage>();
+
+        // Trade Mode: off at start; the Login lives in memory only (docs/adr/0004).
+        services.AddSingleton(sp => new AppIdSetting(
+            sp.GetRequiredService<ISettingsStore>(), Environment.GetEnvironmentVariable(AppIdSetting.EnvironmentVariable)));
+        services.AddSingleton<TradeModeViewModel>();
+        services.AddTransient<LoginViewModel>();               // one per open login window; disposed when it closes
+        services.AddTransient<LoginPage>();
         return services;
     }
 }

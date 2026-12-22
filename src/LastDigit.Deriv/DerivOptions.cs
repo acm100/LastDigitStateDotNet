@@ -36,4 +36,27 @@ public sealed class DerivOptions
 
     /// <summary>Time limit for a whole history download, such as a Day History.</summary>
     public TimeSpan DownloadTimeout { get; set; } = TimeSpan.FromSeconds(90);
+
+    // ---- Login and Trade Mode (docs/adr/0003, 0004) -------------------------------------------
+
+    /// <summary>Deriv's OAuth 2.0 authorization page, opened in the system browser.</summary>
+    public Uri AuthorizeEndpoint { get; set; } = new("https://auth.deriv.com/oauth2/auth");
+
+    /// <summary>Where the authorization code is exchanged for an access token.</summary>
+    public Uri TokenEndpoint { get; set; } = new("https://auth.deriv.com/oauth2/token");
+
+    /// <summary>Base of Deriv's REST API (accounts, one-time passwords).</summary>
+    public Uri ApiBase { get; set; } = new("https://api.derivws.com/");
+
+    /// <summary>
+    /// Where Deriv sends the browser back after sign-in. Must match the app registration exactly, so the port is fixed;
+    /// change it here (and in the registration) if it is taken.
+    /// </summary>
+    public Uri RedirectUri { get; set; } = new("http://localhost:53682/callback");
+
+    /// <summary>OAuth scopes asked for: trading operations, which include listing accounts.</summary>
+    public string Scope { get; set; } = "trade";
+
+    /// <summary>How long a browser sign-in may take before it counts as cancelled.</summary>
+    public TimeSpan SignInTimeout { get; set; } = TimeSpan.FromMinutes(5);
 }

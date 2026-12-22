@@ -18,6 +18,9 @@ public interface ISettingsStore
 public static class SettingKeys
 {
     public const string SymbolCode = "observed_symbol";
+
+    /// <summary>The user's Deriv App ID: identifies their app registration, not a secret. Never a token.</summary>
+    public const string DerivAppId = "deriv_app_id";
 }
 
 /// <summary>Puts text on the system clipboard.</summary>
@@ -42,4 +45,7 @@ public interface IAppWindows
     void ShowFrequencyHistory();
 
     void ShowJumpVolatility();
+
+    /// <summary>The login window, shown when Trade Mode is switched on.</summary>
+    void ShowLogin();
 }

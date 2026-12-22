@@ -13,6 +13,8 @@ internal sealed class FakeTransport : IDerivTransport
 
     public bool IsConnected { get; private set; }
 
+    public Uri? ConnectedTo { get; private set; }
+
     public bool IsDisposed { get; private set; }
 
     public ConcurrentQueue<string> Sent { get; } = new();
@@ -22,6 +24,7 @@ internal sealed class FakeTransport : IDerivTransport
         if (FailOnConnect)
             throw new IOException("Simulated connection failure.");
         IsConnected = true;
+        ConnectedTo = endpoint;
         return Task.CompletedTask;
     }
 

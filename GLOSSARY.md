@@ -1,6 +1,6 @@
 # Last Digit Observation
 
-A read-only desktop bar that watches a Deriv synthetic market and shows how often each last digit has appeared recently, to support observation of Matches/Differs contracts.
+A desktop bar that watches a Deriv synthetic market and shows how often each last digit has appeared recently, to support observation of Matches/Differs contracts. Observation needs no **Login**; only **Trade Mode** does.
 
 ## Market data
 
@@ -73,3 +73,21 @@ _Avoid_: Volatility indicator, jump chart, ATR
 **Feed Status**:
 Whether **Ticks** are currently arriving from Deriv: live, waiting (connecting, loading, or quiet for too long), or down.
 _Avoid_: Connection state, health
+
+## Trading
+
+**Trade Mode**:
+The state, switched on and off from the bar, in which the app acts on one of the user's **Accounts**. Switching it on requires a **Login**; if that fails or is cancelled, Trade Mode stays off. Observation is the same whether Trade Mode is on or off.
+_Avoid_: Live mode, trading mode, armed
+
+**Login**:
+The user's permission, given by signing in to Deriv, for the app to act on their **Accounts**. It lasts until the app exits or Deriv expires it, and is never stored.
+_Avoid_: Session, token, credentials, auth
+
+**Account**:
+One of the logged-in user's Deriv options trading accounts: a **Demo Account** (virtual money) or a **Real Account** (real money).
+_Avoid_: Wallet, profile, login ID
+
+**Active Account**:
+The one **Account**, chosen when **Trade Mode** is switched on, that Trade Mode acts on.
+_Avoid_: Current account, selected account

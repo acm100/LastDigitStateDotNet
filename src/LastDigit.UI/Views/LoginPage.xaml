@@ -1,0 +1,124 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!--
+  Login window, shown when Trade Mode is switched on: App ID, then browser sign-in (or a pasted Personal Access Token),
+  then the Account list. A Real Account needs the real-money box ticked. Closing it leaves Trade Mode off.
+-->
+<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             xmlns:vm="clr-namespace:LastDigit.Presentation;assembly=LastDigit.Presentation"
+             xmlns:conv="clr-namespace:LastDigit.UI.Converters"
+             xmlns:ui="clr-namespace:LastDigit.UI"
+             x:Class="LastDigit.UI.Views.LoginPage"
+             x:DataType="vm:LoginViewModel"
+             Title="Log in to Deriv"
+             BackgroundColor="{x:Static ui:Palette.Background}">
+
+    <ContentPage.Resources>
+        <conv:SelectionToStrokeConverter x:Key="SelectionToStroke" />
+        <Style TargetType="Label">
+            <Setter Property="FontSize" Value="13" />
+            <Setter Property="TextColor" Value="{x:Static ui:Palette.Foreground}" />
+        </Style>
+        <Style TargetType="Button">
+            <Setter Property="FontSize" Value="13" />
+            <Setter Property="CornerRadius" Value="4" />
+            <Setter Property="Padding" Value="14,6" />
+            <Setter Property="TextColor" Value="{x:Static ui:Palette.Foreground}" />
+            <Setter Property="BackgroundColor" Value="{x:Static ui:Palette.CellBackground}" />
+        </Style>
+        <Style TargetType="Entry">
+            <Setter Property="FontSize" Value="13" />
+            <Setter Property="TextColor" Value="{x:Static ui:Palette.Foreground}" />
+            <Setter Property="BackgroundColor" Value="{x:Static ui:Palette.CellBackground}" />
+        </Style>
+    </ContentPage.Resources>
+
+    <ScrollView>
+        <VerticalStackLayout Padding="18" Spacing="12">
+
+            <Label Text="Log in to Deriv to start Trade Mode" FontSize="16" FontAttributes="Bold" />
+            <Label Text="Observation keeps working without a login. Nothing you enter here is stored except the App ID."
+                   TextColor="{x:Static ui:Palette.Muted}" />
+
+            <!-- App ID of the user's own Deriv app registration -->
+            <Grid ColumnDefinitions="80,*" ColumnSpacing="10" RowDefinitions="Auto,Auto" RowSpacing="4">
+                <Label Text="App ID" VerticalOptions="Center" />
+                <Entry Grid.Column="1" Text="{Binding AppId}" IsEnabled="{Binding IsAppIdEditable}" Placeholder="e.g. 12345" />
+                <Label Grid.Row="1" Grid.Column="1" Text="{Binding RegistrationHint}" FontSize="11"
+                       TextColor="{x:Static ui:Palette.Muted}" LineBreakMode="WordWrap" />
+            </Grid>
+
+            <!-- No Login yet -->
+            <VerticalStackLayout Spacing="10" IsVisible="{Binding ShowSignIn}">
+                <Button Text="Log in with Deriv" HorizontalOptions="Start"
+                        BackgroundColor="{x:Static ui:Palette.Accent}" TextColor="{x:Static ui:Palette.Background}"
+                        Command="{Binding SignInCommand}" />
+                <Label Text="or paste a Personal Access Token:" TextColor="{x:Static ui:Palette.Muted}" />
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                    <Entry Text="{Binding PersonalToken}" IsPassword="True" Placeholder="Personal Access Token" />
+                    <Button Grid.Column="1" Text="Use token" Command="{Binding UsePersonalTokenCommand}" />
+                </Grid>
+            </VerticalStackLayout>
+
+            <!-- Logged in: choose the Active Account -->
+            <VerticalStackLayout Spacing="8" IsVisible="{Binding ShowAccounts}">
+                <VerticalStackLayout Spacing="6" BindableLayout.ItemsSource="{Binding Accounts}">
+                    <BindableLayout.ItemTemplate>
+                        <DataTemplate x:DataType="vm:AccountChoice">
+                            <Border Padding="12,8"
+                                    StrokeThickness="2"
+                                    StrokeShape="RoundRectangle 4"
+                                    BackgroundColor="{x:Static ui:Palette.CellBackground}"
+                                    Stroke="{Binding IsSelected, Converter={StaticResource SelectionToStroke}}">
+                                <Border.GestureRecognizers>
+                                    <TapGestureRecognizer
+                                        Command="{Binding SelectAccountCommand, Source={RelativeSource AncestorType={x:Type vm:LoginViewModel}}, x:DataType=vm:LoginViewModel}"
+                                        CommandParameter="{Binding .}" />
+                                </Border.GestureRecognizers>
+                                <Grid ColumnDefinitions="*,Auto">
+                                    <Label Text="{Binding Title}" FontAttributes="Bold">
+                                        <Label.Triggers>
+                                            <DataTrigger TargetType="Label" Binding="{Binding IsReal}" Value="True">
+                                                <Setter Property="TextColor" Value="{x:Static ui:Palette.Down}" />
+                                            </DataTrigger>
+                                        </Label.Triggers>
+                                    </Label>
+                                    <Label Grid.Column="1" Text="{Binding BalanceText}" />
+                                </Grid>
+                            </Border>
+                        </DataTemplate>
+                    </BindableLayout.ItemTemplate>
+                </VerticalStackLayout>
+
+                <HorizontalStackLayout Spacing="6" IsVisible="{Binding NeedsRealConfirmation}">
+                    <CheckBox IsChecked="{Binding RealMoneyConfirmed}" Color="{x:Static ui:Palette.Down}" VerticalOptions="Center" />
+                    <Label Text="I understand this account trades with real money." TextColor="{x:Static ui:Palette.Down}"
+                           VerticalOptions="Center" />
+                </HorizontalStackLayout>
+
+                <HorizontalStackLayout Spacing="10">
+                    <Button Text="Start trade mode"
+                            BackgroundColor="{x:Static ui:Palette.Accent}" TextColor="{x:Static ui:Palette.Background}"
+                            IsEnabled="{Binding CanStart}"
+                            Command="{Binding StartTradeModeCommand}" />
+                    <Button Text="Log in as someone else" Command="{Binding UseAnotherLoginCommand}" />
+                </HorizontalStackLayout>
+            </VerticalStackLayout>
+
+            <!-- Progress or error -->
+            <HorizontalStackLayout Spacing="8">
+                <ActivityIndicator IsRunning="{Binding IsBusy}" IsVisible="{Binding IsBusy}" Color="{x:Static ui:Palette.Accent}"
+                                   WidthRequest="18" HeightRequest="18" VerticalOptions="Center" />
+                <Label Text="{Binding Message}" TextColor="{x:Static ui:Palette.Muted}" LineBreakMode="WordWrap" VerticalOptions="Center">
+                    <Label.Triggers>
+                        <DataTrigger TargetType="Label" Binding="{Binding IsError}" Value="True">
+                            <Setter Property="TextColor" Value="{x:Static ui:Palette.Down}" />
+                        </DataTrigger>
+                    </Label.Triggers>
+                </Label>
+            </HorizontalStackLayout>
+
+            <Button Text="Cancel" HorizontalOptions="End" Command="{Binding CancelCommand}" />
+        </VerticalStackLayout>
+    </ScrollView>
+</ContentPage>

@@ -5,7 +5,7 @@ using LastDigit.UI.Views;
 namespace LastDigit.UI.Services;
 
 /// <summary>
-/// The bar's extra windows: the log, Digit Timelines, Frequency History and Jump Volatility. Normal windows (title bar, movable, resizable),
+/// The bar's extra windows: the log, Digit Timelines, Frequency History, Jump Volatility and the login window. Normal windows (title bar, movable, resizable),
 /// at most one of each; showing an open one brings it forward. Size and place are not remembered.
 /// </summary>
 public sealed class AppWindows : IAppWindows
@@ -18,6 +18,7 @@ public sealed class AppWindows : IAppWindows
     private Window? _digitTimelines;
     private Window? _frequencyHistory;
     private Window? _jumpVolatility;
+    private Window? _login;
 
     public AppWindows(IServiceProvider services) => _services = services;
 
@@ -75,10 +76,23 @@ public sealed class AppWindows : IAppWindows
         return window;
     });
 
+    /// <summary>
+    /// The login window, for switching Trade Mode on. Closing it (or cancelling) leaves Trade Mode off and disposes its
+    /// view model, which cancels a sign-in still waiting for the browser.
+    /// </summary>
+    public void ShowLogin() => Show(() => _login, w => _login = w, () =>
+    {
+        var page = _services.GetRequiredService<LoginPage>();
+        var window = new Window(page) { Title = "Last Digit — Log in to Deriv", Width = 560, Height = 620 };
+        page.ViewModel.CloseRequested += (_, _) => Application.Current?.CloseWindow(window);
+        window.Destroying += (_, _) => page.ViewModel.Dispose();
+        return window;
+    });
+
     /// <summary>Closes every extra window; used when the bar itself closes.</summary>
     public void CloseAll()
     {
-        foreach (var window in new[] { _log, _digitTimelines, _frequencyHistory, _jumpVolatility })
+        foreach (var window in new[] { _log, _digitTimelines, _frequencyHistory, _jumpVolatility, _login })
         {
             if (window is not null)
                 Application.Current?.CloseWindow(window);
