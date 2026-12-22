@@ -59,6 +59,13 @@ public sealed class Login
 /// <summary>Deriv refused the <see cref="Login"/>: it expired, was revoked, or lacks the trade scope.</summary>
 public sealed class LoginExpiredException(string message, Exception? inner = null) : Exception(message, inner);
 
+/// <summary>Which Strategy buys: the Double Strategy or the Digit Drought Strategy (see the glossary).</summary>
+public enum StrategyKind
+{
+    Double,
+    DigitDrought,
+}
+
 /// <summary>Whether a Contract wins when the last digit differs from, or matches, the predicted digit.</summary>
 public enum ContractType
 {

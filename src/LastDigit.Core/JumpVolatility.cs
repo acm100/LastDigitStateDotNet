@@ -41,6 +41,20 @@ public static class JumpVolatility
         return points;
     }
 
+    /// <summary>
+    /// The Jump Landings: the digits a Digit Jump of exactly the newest upward or downward average (at
+    /// <paramref name="period"/>) would reach from the newest tick's last digit, ascending. At most two; a landing past
+    /// 0 or 9 does not exist. None before the first jump.
+    /// </summary>
+    public static int[] JumpLandings(IReadOnlyList<Tick> ticks, int period)
+    {
+        var points = Compute(ticks, period);
+        if (points.Length == 0 || points[^1] is not { } newest)
+            return [];
+        var last = ticks[^1].LastDigit;
+        return [.. new[] { last + newest.Down, last + newest.Up }.Where(d => d is >= 0 and <= 9).Distinct()];
+    }
+
     /// <summary>Rounds to the nearest integer; halves go away from zero (2.5 → 3, −2.5 → −3).</summary>
     public static int Round(double value) => (int)Math.Round(value, MidpointRounding.AwayFromZero);
 

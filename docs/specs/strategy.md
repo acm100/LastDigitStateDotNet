@@ -117,6 +117,16 @@ A **Strategy** window, opened from the bar, that buys **Contracts** automaticall
 - Starting the Strategy automatically when the app or Trade Mode starts.
 - The browser Login with an OAuth app registration; the Strategy works with any Login, including a pasted Personal Access Token.
 
+## Addendum: the Digit Drought Strategy
+
+A second **Strategy**, chosen in a combo box next to the existing one, now named the **Double Strategy**. Only one runs at a time, and the choice can't change during a **Strategy Run**.
+
+- **Trigger.** On every live **Tick**, once the **Waiting Time** has passed and no **Contract** is open, it takes the **Least Frequent Digit** over the newest **Timeline Length** **Ticks**. It buys on that digit at once, unless the digit is a **Jump Landing**. In that case it waits for the next **Tick**, with no fallback to another digit. It doesn't use the **Double** or the **Minimum Absence**.
+- **Jump Landing.** From the newest **Last Digit** L, with the **Jump Volatility**'s rounded upward average U and downward average D at the Strategy's own **Average Period**, the Jump Landings are L + U and L + D. A landing past 0 or 9 doesn't exist. The averages are computed over all **Ticks** the bar holds, as in the Jump Volatility view.
+- **Same rule for Differs and Matches.** Both contract types avoid a Jump Landing, as the user decided.
+- **Settings.** The **Average Period** (3/5/10/20, default 5) is shown only for this Strategy, and the **Minimum Absence** only for the Double Strategy. The Strategy and the Average Period are remembered with the other settings. Everything else is shared: stake, compounding, Duration, Waiting Time, Loss Limit, automatic stops, statistics and records.
+- **Records.** Each record names its Strategy ("Double" or "Digit Drought") in the window, the log and a new `strategy` CSV column. A day's file with the older header is left alone, and records continue in `contracts-YYYY-MM-DD-v2.csv`.
+
 ## Further Notes
 
 - The Strategy spends real money when the Active Account is a Real Account. It should first be run on the Demo Account, and the window always shows which Account is in use.

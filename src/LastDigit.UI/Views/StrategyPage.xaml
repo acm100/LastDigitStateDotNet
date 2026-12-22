@@ -57,10 +57,17 @@
         </Grid>
 
         <!-- Settings (locked while running) -->
-        <Grid Grid.Row="1" ColumnDefinitions="150,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto" RowSpacing="8" ColumnSpacing="10"
+        <Grid Grid.Row="1" ColumnDefinitions="150,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto" RowSpacing="8" ColumnSpacing="10"
               IsEnabled="{Binding AreSettingsEditable}">
-            <Label Text="Contract" />
-            <HorizontalStackLayout Grid.Column="1" Spacing="0">
+            <Label Text="Strategy" />
+            <HorizontalStackLayout Grid.Column="1" Spacing="8">
+                <Picker WidthRequest="160" ItemsSource="{Binding StrategyNameList}" SelectedIndex="{Binding StrategyIndex}" />
+                <Label Text="both buy the least frequent digit"
+                       TextColor="{x:Static ui:Palette.Muted}" VerticalOptions="Center" />
+            </HorizontalStackLayout>
+
+            <Label Grid.Row="1" Text="Contract" />
+            <HorizontalStackLayout Grid.Row="1" Grid.Column="1" Spacing="0">
                 <Button Text="Differs" CornerRadius="0" Command="{Binding ChooseDiffersCommand}"
                         BackgroundColor="{x:Static ui:Palette.Accent}" TextColor="{x:Static ui:Palette.Background}">
                     <Button.Triggers>
@@ -80,37 +87,45 @@
                 </Button>
             </HorizontalStackLayout>
 
-            <Label Grid.Row="1" Text="Base stake" />
-            <Entry Grid.Row="1" Grid.Column="1" Text="{Binding BaseStake}" WidthRequest="120" HorizontalOptions="Start" Keyboard="Numeric" />
+            <Label Grid.Row="2" Text="Base stake" />
+            <Entry Grid.Row="2" Grid.Column="1" Text="{Binding BaseStake}" WidthRequest="120" HorizontalOptions="Start" Keyboard="Numeric" />
 
-            <Label Grid.Row="2" Text="Win compounding" />
-            <HorizontalStackLayout Grid.Row="2" Grid.Column="1" Spacing="6">
+            <Label Grid.Row="3" Text="Win compounding" />
+            <HorizontalStackLayout Grid.Row="3" Grid.Column="1" Spacing="6">
                 <CheckBox IsChecked="{Binding WinCompounding}" Color="{x:Static ui:Palette.Accent}" VerticalOptions="Center" />
                 <Label Text="Add each win's profit to the next stake (back to the base stake after a loss)"
                        TextColor="{x:Static ui:Palette.Muted}" />
             </HorizontalStackLayout>
 
-            <Label Grid.Row="3" Text="Duration" />
-            <Picker Grid.Row="3" Grid.Column="1" WidthRequest="120" HorizontalOptions="Start"
+            <Label Grid.Row="4" Text="Duration" />
+            <Picker Grid.Row="4" Grid.Column="1" WidthRequest="120" HorizontalOptions="Start"
                     ItemsSource="{Binding Durations}" SelectedItem="{Binding Duration}"
                     ItemDisplayBinding="{Binding ., StringFormat='{0} ticks', x:DataType=x:Int32}" />
 
-            <Label Grid.Row="4" Text="Waiting time" />
-            <HorizontalStackLayout Grid.Row="4" Grid.Column="1" Spacing="8">
+            <Label Grid.Row="5" Text="Waiting time" />
+            <HorizontalStackLayout Grid.Row="5" Grid.Column="1" Spacing="8">
                 <Entry Text="{Binding WaitingTime}" WidthRequest="80" Keyboard="Numeric" />
                 <Picker WidthRequest="110" ItemsSource="{Binding WaitingUnits}" SelectedItem="{Binding WaitingUnit}" />
                 <Label Text="after each Contract settles" TextColor="{x:Static ui:Palette.Muted}" />
             </HorizontalStackLayout>
 
-            <Label Grid.Row="5" Text="Minimum absence" />
-            <HorizontalStackLayout Grid.Row="5" Grid.Column="1" Spacing="8">
+            <Label Grid.Row="6" Text="Minimum absence" IsVisible="{Binding IsDoubleStrategy}" />
+            <HorizontalStackLayout Grid.Row="6" Grid.Column="1" Spacing="8" IsVisible="{Binding IsDoubleStrategy}">
                 <Picker WidthRequest="120" ItemsSource="{Binding Absences}" SelectedItem="{Binding MinimumAbsence}"
                         ItemDisplayBinding="{Binding ., StringFormat='{0} ticks', x:DataType=x:Int32}" />
                 <Label Text="the digit must not appear in the ticks just before" TextColor="{x:Static ui:Palette.Muted}" />
             </HorizontalStackLayout>
 
-            <Label Grid.Row="6" Text="Loss limit" />
-            <HorizontalStackLayout Grid.Row="6" Grid.Column="1" Spacing="6">
+            <Label Grid.Row="6" Text="Average period" IsVisible="{Binding IsDigitDroughtStrategy}" />
+            <HorizontalStackLayout Grid.Row="6" Grid.Column="1" Spacing="8" IsVisible="{Binding IsDigitDroughtStrategy}">
+                <Picker WidthRequest="120" ItemsSource="{Binding Periods}" SelectedItem="{Binding AveragePeriod}"
+                        ItemDisplayBinding="{Binding ., StringFormat='{0} jumps', x:DataType=x:Int32}" />
+                <Label Text="of the Jump Volatility: skip the digit when a jump of the average lands on it"
+                       TextColor="{x:Static ui:Palette.Muted}" />
+            </HorizontalStackLayout>
+
+            <Label Grid.Row="7" Text="Loss limit" />
+            <HorizontalStackLayout Grid.Row="7" Grid.Column="1" Spacing="6">
                 <CheckBox IsChecked="{Binding LossLimitEnabled}" Color="{x:Static ui:Palette.Accent}" VerticalOptions="Center" />
                 <Entry Text="{Binding LossLimit}" WidthRequest="100" Keyboard="Numeric" IsEnabled="{Binding LossLimitEnabled}" />
                 <Label Text="stop when the run's net loss reaches this" TextColor="{x:Static ui:Palette.Muted}" />
@@ -145,12 +160,13 @@
             <VerticalStackLayout Spacing="2" BindableLayout.ItemsSource="{Binding Contracts}">
                 <BindableLayout.ItemTemplate>
                     <DataTemplate x:DataType="vm:ContractRecord">
-                        <Grid ColumnDefinitions="80,130,70,80,70,*" ColumnSpacing="8" Padding="8,4"
+                        <Grid ColumnDefinitions="80,100,130,70,80,70,*" ColumnSpacing="8" Padding="8,4"
                               BackgroundColor="{x:Static ui:Palette.CellBackground}">
                             <Label Text="{Binding TimeText}" TextColor="{x:Static ui:Palette.Muted}" />
-                            <Label Grid.Column="1" Text="{Binding ContractText}" />
-                            <Label Grid.Column="2" Text="{Binding StakeText}" />
-                            <Label Grid.Column="3" Text="{Binding Result}" FontAttributes="Bold" TextColor="{x:Static ui:Palette.Muted}">
+                            <Label Grid.Column="1" Text="{Binding StrategyText}" TextColor="{x:Static ui:Palette.Muted}" />
+                            <Label Grid.Column="2" Text="{Binding ContractText}" />
+                            <Label Grid.Column="3" Text="{Binding StakeText}" />
+                            <Label Grid.Column="4" Text="{Binding Result}" FontAttributes="Bold" TextColor="{x:Static ui:Palette.Muted}">
                                 <Label.Triggers>
                                     <DataTrigger TargetType="Label" Binding="{Binding IsWin}" Value="True">
                                         <Setter Property="TextColor" Value="{x:Static ui:Palette.Live}" />
@@ -160,8 +176,8 @@
                                     </DataTrigger>
                                 </Label.Triggers>
                             </Label>
-                            <Label Grid.Column="4" Text="{Binding ProfitText}" />
-                            <Label Grid.Column="5" Text="{Binding Reason}" TextColor="{x:Static ui:Palette.Muted}" LineBreakMode="TailTruncation" />
+                            <Label Grid.Column="5" Text="{Binding ProfitText}" />
+                            <Label Grid.Column="6" Text="{Binding Reason}" TextColor="{x:Static ui:Palette.Muted}" LineBreakMode="TailTruncation" />
                         </Grid>
                     </DataTemplate>
                 </BindableLayout.ItemTemplate>

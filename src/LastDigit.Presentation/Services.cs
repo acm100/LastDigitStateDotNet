@@ -28,6 +28,8 @@ public static class SettingKeys
     public const string StrategyWinCompounding = "strategy_win_compounding";
     public const string StrategyDuration = "strategy_duration";
     public const string StrategyMinimumAbsence = "strategy_minimum_absence";
+    public const string StrategyKind = "strategy_kind";
+    public const string StrategyAveragePeriod = "strategy_average_period";
     public const string StrategyWaitingTime = "strategy_waiting_time";
     public const string StrategyWaitingUnit = "strategy_waiting_unit";
     public const string StrategyLossLimitEnabled = "strategy_loss_limit_enabled";

@@ -15,10 +15,15 @@ public enum WaitingUnit
 }
 
 /// <summary>
-/// The Strategy window (docs/specs/strategy.md). While running, every live Tick of the bar's Tick Window is checked:
-/// once the Waiting Time has passed and no Contract is open, a Tick whose Last Digit is the Least Frequent Digit, while
-/// that digit has a Double and has been absent for at least the Minimum Absence, buys a Contract of the chosen type on
-/// that digit. The digit, the Double and the absence are judged on the Timeline Length Ticks before that Tick. It stops
+/// The Strategy window (docs/specs/strategy.md). While running, every live Tick of the bar's Tick Window is checked once
+/// the Waiting Time has passed and no Contract is open, by the chosen Strategy:
+/// <list type="bullet">
+/// <item>Double: a Tick whose Last Digit is the Least Frequent Digit, while that digit has a Double and has been absent
+/// for at least the Minimum Absence, buys on that digit. All three are judged on the Timeline Length Ticks before it.</item>
+/// <item>Digit Drought: any Tick buys on the Least Frequent Digit over the newest Timeline Length Ticks, unless that
+/// digit is a Jump Landing at the Strategy's own Average Period.</item>
+/// </list>
+/// Both buy a Contract of the chosen type (Differs or Matches). It stops
 /// on Stop, when Trade Mode goes off, the Symbol changes, the feed is not live, the Loss Limit is reached, or the window
 /// closes. One instance per open window; <see cref="Dispose"/> it when the window closes. UI thread only.
 /// </summary>
@@ -42,6 +47,7 @@ public sealed partial class StrategyViewModel : ObservableObject, IDisposable
     private DateTimeOffset? _nextAllowedAt;   // null: no Contract yet in this Strategy Run
     private bool _disposed;
     private string _runSymbol = "";           // the Symbol the Strategy Run started on
+    private StrategyKind _strategy;
 
     public StrategyViewModel(
         BarViewModel bar,
@@ -77,7 +83,50 @@ public sealed partial class StrategyViewModel : ObservableObject, IDisposable
 
     public IReadOnlyList<int> Absences { get; } = [.. Enumerable.Range(5, 6)];
 
+    /// <summary>The Strategies by name, in <see cref="StrategyKind"/> order, for the combo box.</summary>
+    public IReadOnlyList<string> StrategyNameList { get; } = [.. Enum.GetValues<StrategyKind>().Select(StrategyNames.Of)];
+
+    /// <summary>Average Periods the Digit Drought Strategy can use, as in the Jump Volatility view.</summary>
+    public IReadOnlyList<int> Periods { get; } = [3, JumpVolatility.DefaultPeriod, 10, 20];
+
     // ---- settings -------------------------------------------------------------------------------
+
+    /// <summary>Which Strategy buys. It can't change during a Strategy Run: such a change is refused.</summary>
+    public StrategyKind Strategy
+    {
+        get => _strategy;
+        set
+        {
+            if (!IsRunning && Enum.IsDefined(value) && SetProperty(ref _strategy, value))
+            {
+                OnPropertyChanged(nameof(StrategyIndex));
+                OnPropertyChanged(nameof(IsDoubleStrategy));
+                OnPropertyChanged(nameof(IsDigitDroughtStrategy));
+                return;
+            }
+            OnPropertyChanged();   // let a picker that moved snap back
+            OnPropertyChanged(nameof(StrategyIndex));
+        }
+    }
+
+    /// <summary><see cref="Strategy"/> as a position in <see cref="StrategyNameList"/>, for the combo box.</summary>
+    public int StrategyIndex
+    {
+        get => (int)Strategy;
+        set
+        {
+            if (value >= 0)
+                Strategy = (StrategyKind)value;
+        }
+    }
+
+    public bool IsDoubleStrategy => Strategy == StrategyKind.Double;
+
+    public bool IsDigitDroughtStrategy => Strategy == StrategyKind.DigitDrought;
+
+    /// <summary>The Digit Drought Strategy's Average Period for its Jump Landings: 3, 5, 10 or 20.</summary>
+    [ObservableProperty]
+    public partial int AveragePeriod { get; set; } = JumpVolatility.DefaultPeriod;
 
     /// <summary>The Differs/Matches toggle: true buys Matches.</summary>
     [ObservableProperty]
@@ -184,7 +233,7 @@ public sealed partial class StrategyViewModel : ObservableObject, IDisposable
         _runSymbol = _bar.SelectedSymbol.Code;
         IsRunning = true;
         UpdateState();
-        Log.Started(_logger, ContractTypeText, _baseStake, Duration, _waitingTime, _lossLimit, WinCompounding,
+        Log.Started(_logger, StrategyNames.Of(Strategy), ContractTypeText, _baseStake, Duration, _waitingTime, _lossLimit, WinCompounding,
             Trade.ActiveAccount?.Id ?? "", _bar.SelectedSymbol.Code);
     }
 
@@ -241,6 +290,7 @@ public sealed partial class StrategyViewModel : ObservableObject, IDisposable
     partial void OnLossLimitChanged(string value) => Validate();
     partial void OnDurationChanged(int value) => Validate();
     partial void OnMinimumAbsenceChanged(int value) => Validate();
+    partial void OnAveragePeriodChanged(int value) => Validate();
 
     private void OnTradeChanged(object? sender, PropertyChangedEventArgs e)
     {
@@ -287,20 +337,41 @@ public sealed partial class StrategyViewModel : ObservableObject, IDisposable
         if (Trade.HasOpenContract || !Trade.IsOn || _nextAllowedAt is { } at && _time.GetUtcNow() < at)
             return;
 
-        // Judge the Ticks before the new one, so the new Tick doesn't count against the digit it ends in.
+        var digit = Strategy == StrategyKind.DigitDrought ? DigitDroughtDigit() : DoubleDigit();
+        if (digit is not { } d)
+            return;
+        _ = BuyAsync(new ContractOrder(_bar.SelectedSymbol.Code, IsMatches ? ContractType.Matches : ContractType.Differs, d, Duration,
+            _nextStake));
+    }
+
+    /// <summary>
+    /// The Double Strategy's digit for the newest Tick, or null. The Ticks before the new one are judged, so the new
+    /// Tick doesn't count against the digit it ends in.
+    /// </summary>
+    private int? DoubleDigit()
+    {
         var ticks = _bar.Timeline.Ticks;
         var before = ticks.Count - 1;
         var span = Math.Min(_bar.SelectedTimelineLength, before);
         if (span < MinimumAbsence)
-            return;
+            return null;
         var digit = LeastFrequentDigit(ticks, before - span, before);
-        if (ticks[^1].LastDigit != digit
-            || !HasDouble(ticks, before - span, before, digit)
-            || !IsAbsent(ticks, before - MinimumAbsence, before, digit))
-            return;
+        return ticks[^1].LastDigit == digit
+               && HasDouble(ticks, before - span, before, digit)
+               && IsAbsent(ticks, before - MinimumAbsence, before, digit)
+            ? digit
+            : null;
+    }
 
-        _ = BuyAsync(new ContractOrder(_bar.SelectedSymbol.Code, IsMatches ? ContractType.Matches : ContractType.Differs, digit, Duration,
-            _nextStake));
+    /// <summary>The Digit Drought Strategy's digit after the newest Tick, or null when it is a Jump Landing.</summary>
+    private int? DigitDroughtDigit()
+    {
+        var ticks = _bar.Timeline.Ticks;
+        if (ticks.Count < 2)
+            return null;
+        var span = Math.Min(_bar.SelectedTimelineLength, ticks.Count);
+        var digit = LeastFrequentDigit(ticks, ticks.Count - span, ticks.Count);
+        return JumpVolatility.JumpLandings(ticks, AveragePeriod).Contains(digit) ? null : digit;
     }
 
     // ---- buying ---------------------------------------------------------------------------------
@@ -309,7 +380,8 @@ public sealed partial class StrategyViewModel : ObservableObject, IDisposable
     {
         var account = Trade.ActiveAccount!;
         var boughtAt = _time.GetUtcNow();
-        Log.Buying(_logger, order.Type, order.Digit, order.Duration, order.Stake);
+        var strategy = Strategy;
+        Log.Buying(_logger, StrategyNames.Of(strategy), order.Type, order.Digit, order.Duration, order.Stake);
 
         ContractOutcome outcome;
         try
@@ -324,7 +396,7 @@ public sealed partial class StrategyViewModel : ObservableObject, IDisposable
         // Whatever happens below, the Strategy must go on (or stop) normally: never stay stuck on this Contract.
         try
         {
-            var record = new ContractRecord(boughtAt, outcome.SettledAt, account.Id, account.Kind, order.SymbolCode, order.Type,
+            var record = new ContractRecord(boughtAt, outcome.SettledAt, account.Id, account.Kind, strategy, order.SymbolCode, order.Type,
                 order.Digit, order.Duration, outcome.Stake, outcome.Payout, outcome.Profit, outcome.Result, outcome.ContractId,
                 outcome.Reason);
             Log.Recorded(_logger, record.Result, record.Type, record.Digit, record.Stake, record.Profit, record.ContractId,
@@ -466,6 +538,8 @@ public sealed partial class StrategyViewModel : ObservableObject, IDisposable
             error = "The Duration must be from 1 to 10 ticks.";
         else if (MinimumAbsence is < 5 or > 10)
             error = "The Minimum Absence must be from 5 to 10 ticks.";
+        else if (!Periods.Contains(AveragePeriod))
+            error = "The Average Period must be 3, 5, 10 or 20.";
         else if (LossLimitEnabled && (!TryParseAmount(LossLimit, out var limit) || limit <= 0))
             error = "Enter a Loss Limit above 0, or switch it off.";
 
@@ -494,6 +568,10 @@ public sealed partial class StrategyViewModel : ObservableObject, IDisposable
 
     private void RestoreSettings()
     {
+        if (Enum.TryParse<StrategyKind>(_settings.GetString(SettingKeys.StrategyKind), out var strategy))
+            Strategy = strategy;
+        if (int.TryParse(_settings.GetString(SettingKeys.StrategyAveragePeriod), CultureInfo.InvariantCulture, out var period))
+            AveragePeriod = period;
         IsMatches = _settings.GetString(SettingKeys.StrategyType) == nameof(ContractType.Matches);
         BaseStake = _settings.GetString(SettingKeys.StrategyBaseStake) ?? BaseStake;
         WinCompounding = _settings.GetString(SettingKeys.StrategyWinCompounding) == "true";
@@ -510,6 +588,8 @@ public sealed partial class StrategyViewModel : ObservableObject, IDisposable
 
     private void SaveSettings()
     {
+        _settings.SetString(SettingKeys.StrategyKind, Strategy.ToString());
+        _settings.SetString(SettingKeys.StrategyAveragePeriod, AveragePeriod.ToString(CultureInfo.InvariantCulture));
         _settings.SetString(SettingKeys.StrategyType, IsMatches ? nameof(ContractType.Matches) : nameof(ContractType.Differs));
         _settings.SetString(SettingKeys.StrategyBaseStake, BaseStake.Trim());
         _settings.SetString(SettingKeys.StrategyWinCompounding, WinCompounding ? "true" : "false");
@@ -524,12 +604,12 @@ public sealed partial class StrategyViewModel : ObservableObject, IDisposable
     private static partial class Log
     {
         [LoggerMessage(Level = LogLevel.Information,
-            Message = "Strategy started: {Type}, stake {Stake}, {Duration}t, waiting {Waiting}, loss limit {LossLimit}, compounding {Compounding}, account {Account}, {Symbol}")]
-        public static partial void Started(ILogger logger, string type, decimal stake, int duration, TimeSpan waiting, decimal? lossLimit,
+            Message = "Strategy started: {Strategy}, {Type}, stake {Stake}, {Duration}t, waiting {Waiting}, loss limit {LossLimit}, compounding {Compounding}, account {Account}, {Symbol}")]
+        public static partial void Started(ILogger logger, string strategy, string type, decimal stake, int duration, TimeSpan waiting, decimal? lossLimit,
             bool compounding, string account, string symbol);
 
-        [LoggerMessage(Level = LogLevel.Information, Message = "Strategy buying {Type} {Digit} for {Duration}t, stake {Stake}")]
-        public static partial void Buying(ILogger logger, ContractType type, int digit, int duration, decimal stake);
+        [LoggerMessage(Level = LogLevel.Information, Message = "{Strategy} Strategy buying {Type} {Digit} for {Duration}t, stake {Stake}")]
+        public static partial void Buying(ILogger logger, string strategy, ContractType type, int digit, int duration, decimal stake);
 
         [LoggerMessage(Level = LogLevel.Information,
             Message = "Contract {Result}: {Type} {Digit}, stake {Stake}, profit {Profit}, id {ContractId} {Reason}")]

@@ -20,7 +20,7 @@ public sealed class CsvContractRecorderTests : IDisposable
 
     private static readonly DateTimeOffset Noon = new(2026, 12, 22, 12, 0, 0, TimeSpan.FromHours(2));
 
-    private static ContractRecord Won(DateTimeOffset at) => new(at, at.AddSeconds(2), "DOT1", AccountKind.Demo, "R_100",
+    private static ContractRecord Won(DateTimeOffset at) => new(at, at.AddSeconds(2), "DOT1", AccountKind.Demo, StrategyKind.Double, "R_100",
         ContractType.Differs, 7, 1, 1.08m, 1.1739m, 0.0939m, ContractResult.Won, 555, null);
 
     [Fact]
@@ -42,8 +42,8 @@ public sealed class CsvContractRecorderTests : IDisposable
         Assert.Equal(
         [
             CsvContractRecorder.Header,
-            "2026-12-22T12:00:00+02:00,2026-12-22T12:00:02+02:00,DOT1,Demo,R_100,Differs,7,1,1.08,1.1739,0.0939,Won,555,",
-            "2026-12-22T12:05:00+02:00,2026-12-22T12:05:02+02:00,DOT1,Demo,R_100,Differs,7,1,1.08,0.00,-1.08,Lost,555,",
+            "2026-12-22T12:00:00+02:00,2026-12-22T12:00:02+02:00,DOT1,Demo,Double,R_100,Differs,7,1,1.08,1.1739,0.0939,Won,555,",
+            "2026-12-22T12:05:00+02:00,2026-12-22T12:05:02+02:00,DOT1,Demo,Double,R_100,Differs,7,1,1.08,0.00,-1.08,Lost,555,",
         ], lines);
     }
 
@@ -71,5 +71,30 @@ public sealed class CsvContractRecorderTests : IDisposable
 
         Assert.Equal(2, Directory.GetFiles(_folder, "contracts-*.csv").Length);
         Assert.All(Directory.GetFiles(_folder), f => Assert.Equal(CsvContractRecorder.Header, File.ReadLines(f).First()));
+    }
+
+    [Fact]
+    public void The_Digit_Drought_Strategy_is_written_by_its_name()
+    {
+        _recorder.Record(Won(Noon) with { Strategy = StrategyKind.DigitDrought });
+
+        Assert.Contains(",Demo,Digit Drought,R_100,", File.ReadAllLines(_recorder.FileFor(Noon))[1]);
+    }
+
+    [Fact]
+    public void A_file_of_the_day_with_another_header_is_left_alone_and_a_v2_file_is_started()
+    {
+        Directory.CreateDirectory(_folder);
+        var old = Path.Combine(_folder, "contracts-2026-12-22.csv");
+        File.WriteAllLines(old, ["bought_at,settled_at,account", "old row"]);
+
+        _recorder.Record(Won(Noon));
+        _recorder.Record(Won(Noon.AddMinutes(1)));
+
+        Assert.Equal(["bought_at,settled_at,account", "old row"], File.ReadAllLines(old));
+        var v2 = Path.Combine(_folder, "contracts-2026-12-22-v2.csv");
+        Assert.Equal(v2, _recorder.FileFor(Noon));
+        Assert.Equal(3, File.ReadAllLines(v2).Length);
+        Assert.Equal(CsvContractRecorder.Header, File.ReadLines(v2).First());
     }
 }

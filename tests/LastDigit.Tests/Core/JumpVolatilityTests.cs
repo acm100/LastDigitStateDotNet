@@ -63,4 +63,32 @@ public class JumpVolatilityTests
         Assert.Empty(JumpVolatility.Compute([], 5));
         Assert.Equal([null], JumpVolatility.Compute(Ticks(4), 5));
     }
+
+    [Fact]
+    public void The_Jump_Landings_are_the_newest_digit_plus_each_average()
+    {
+        // Same ticks as above: newest digit 8, Up 1, Down −2 → 9 and 6.
+        Assert.Equal([6, 9], JumpVolatility.JumpLandings(Ticks(2, 5, 3, 4, 8, 7, 9, 6, 7, 8), period: 3));
+    }
+
+    [Fact]
+    public void A_Jump_Landing_past_0_or_9_does_not_exist()
+    {
+        // Jumps +4 −4 +4 −4 +4: newest digit 5, Up 4, Down −4 → 9 and 1; from 9 (+4 −4 … ending on 9) only 5.
+        Assert.Equal([1, 9], JumpVolatility.JumpLandings(Ticks(1, 5, 1, 5, 1, 5), period: 3));
+        Assert.Equal([5], JumpVolatility.JumpLandings(Ticks(5, 9, 5, 9, 5, 9), period: 3));
+    }
+
+    [Fact]
+    public void Zero_averages_make_the_newest_digit_its_own_single_Jump_Landing()
+    {
+        Assert.Equal([3], JumpVolatility.JumpLandings(Ticks(3, 3, 3), period: 3));
+    }
+
+    [Fact]
+    public void Without_a_jump_there_is_no_Jump_Landing()
+    {
+        Assert.Empty(JumpVolatility.JumpLandings(Ticks(4), 5));
+        Assert.Empty(JumpVolatility.JumpLandings([], 5));
+    }
 }

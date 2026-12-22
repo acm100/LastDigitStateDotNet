@@ -94,7 +94,7 @@ public sealed class AppWindows : IAppWindows
     public void ShowStrategy() => Show(() => _strategy, w => _strategy = w, () =>
     {
         var page = _services.GetRequiredService<StrategyPage>();
-        var window = new Window(page) { Width = 820, Height = 720 };
+        var window = new Window(page) { Width = 820, Height = 760 };
         window.SetBinding(Window.TitleProperty, new Binding(nameof(BarViewModel.SelectedSymbol),
             converter: new SymbolShortNameConverter(), stringFormat: "Strategy · {0}",
             source: _services.GetRequiredService<BarViewModel>()));

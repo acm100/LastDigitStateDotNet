@@ -75,7 +75,7 @@ A **Tick**'s **Last Digit** minus the previous **Tick**'s, from âˆ’9 to +9: 2 â†
 _Avoid_: Step, move, delta, change
 
 **Average Period**:
-How many of the newest **Digit Jumps** of each direction the **Jump Volatility** averages: 3, 5, 10 or 20, starting at 5.
+How many of the newest **Digit Jumps** of each direction the **Jump Volatility** averages: 3, 5, 10 or 20, starting at 5. The **Jump Volatility** view and the **Digit Drought Strategy** each have their own.
 _Avoid_: Window, lookback, smoothing
 
 **Jump Volatility**:
@@ -117,8 +117,20 @@ How many **Ticks** a **Contract** runs: 1 to 10.
 _Avoid_: Expiry, expiration time, length
 
 **Strategy**:
-The automatic buying of **Contracts** in **Trade Mode**, one at a time: once the **Waiting Time** has passed, the first live **Tick** whose **Last Digit** is the **Least Frequent Digit**, while that digit has at least one **Double** and has been absent for the **Minimum Absence**, triggers a **Contract** of the chosen type (Matches or Differs) on that digit. The digit, the **Double** and the absence are judged on the **Timeline Length** of **Ticks** before the triggering one.
+A rule for buying **Contracts** automatically in **Trade Mode**, one at a time and on the **Least Frequent Digit**, of the chosen type (Matches or Differs), once the **Waiting Time** has passed. Only one **Strategy** runs at a time.
 _Avoid_: Bot, auto-trader, algorithm, system
+
+**Double Strategy**:
+The **Strategy** in which the first live **Tick** whose **Last Digit** is the **Least Frequent Digit**, while that digit has at least one **Double** and has been absent for the **Minimum Absence**, triggers a **Contract** on that digit. The digit, the **Double** and the absence are judged on the **Timeline Length** of **Ticks** before the triggering one.
+_Avoid_: First strategy, original strategy, pattern strategy
+
+**Digit Drought Strategy**:
+The **Strategy** in which every live **Tick** triggers a **Contract** on the **Least Frequent Digit** over the **Timeline Length**, unless that digit is a **Jump Landing**; then it waits for the next **Tick**.
+_Avoid_: Draught strategy, jump strategy, second strategy
+
+**Jump Landing**:
+A digit that a **Digit Jump** of exactly the **Jump Volatility**'s upward or downward average, at the **Strategy**'s **Average Period**, would reach from the newest **Last Digit**. There are at most two, and none past 0 or 9.
+_Avoid_: Target digit, landing spot, blocked digit
 
 **Base Stake**:
 The **Stake** the user sets for the **Strategy**. With **Win Compounding** the **Stake** grows from it; otherwise every **Contract** uses it.

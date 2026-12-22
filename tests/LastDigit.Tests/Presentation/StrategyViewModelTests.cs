@@ -489,12 +489,101 @@ public sealed class StrategyViewModelTests : IAsyncDisposable
             vm.LossLimitEnabled = false;
             vm.LossLimit = "30";
             vm.MinimumAbsence = 8;
+            vm.Strategy = StrategyKind.DigitDrought;
+            vm.AveragePeriod = 10;
         });
 
         using var next = NewWindow();
 
-        Assert.Equal((true, "2.50", true, 3, "4", WaitingUnit.Hours, false, "30", 8),
+        Assert.Equal((true, "2.50", true, 3, "4", WaitingUnit.Hours, false, "30", 8, StrategyKind.DigitDrought, 10),
             (next.IsMatches, next.BaseStake, next.WinCompounding, next.Duration, next.WaitingTime, next.WaitingUnit,
-                next.LossLimitEnabled, next.LossLimit, next.MinimumAbsence));
+                next.LossLimitEnabled, next.LossLimit, next.MinimumAbsence, next.Strategy, next.AveragePeriod));
+    }
+
+    // ---- Digit Drought Strategy ---------------------------------------------------------------
+
+    /// <summary>
+    /// 7 never appears, so it is the Least Frequent Digit; the history ends with 4, 5 alternating, so at Average Period
+    /// 3 the Jump Volatility is Up +1 and Down −1 around whatever comes next.
+    /// </summary>
+    private static int[] SevenIsAbsentThenSteps() =>
+        [.. Enumerable.Repeat(Fillers, 20).SelectMany(d => d), 4, 5, 4, 5, 4, 5, 4, 5];
+
+    private Task RunningDrought(Action<StrategyViewModel>? setUp = null) => Running(SevenIsAbsentThenSteps(), vm =>
+    {
+        vm.Strategy = StrategyKind.DigitDrought;
+        vm.AveragePeriod = 3;
+        setUp?.Invoke(vm);
+    });
+
+    [Fact]
+    public async Task The_Digit_Drought_Strategy_buys_the_Least_Frequent_Digit_on_any_live_tick()
+    {
+        await RunningDrought();
+
+        LiveTick(4);   // newest 4, Up +1, Down −1: Jump Landings 5 and 3; 7 is free
+
+        Assert.Equal(new ContractOrder("R_100", ContractType.Differs, 7, 1, 1.00m), Assert.Single(Deriv.Orders));
+    }
+
+    [Fact]
+    public async Task The_Digit_Drought_Strategy_skips_a_tick_where_the_digit_is_a_Jump_Landing()
+    {
+        await RunningDrought();
+
+        LiveTick(6);   // 5 → 6 is +1: Up +1, Down −1, Jump Landings 7 and 5
+        Assert.Empty(Deriv.Orders);
+
+        LiveTick(5);   // 6 → 5 is −1: Jump Landings 6 and 4
+        Assert.Equal(7, Assert.Single(Deriv.Orders).Digit);
+    }
+
+    [Theory]
+    [InlineData(3, false)]   // Down: the newest three −1s → −1, so 8 − 1 = 7 is a Jump Landing
+    [InlineData(20, true)]   // Down: the fillers' −9s (9 → 0) pull it far below −1, so 7 is free
+    public async Task The_Digit_Drought_Strategy_uses_its_own_Average_Period(int period, bool buys)
+    {
+        await RunningDrought(vm => vm.AveragePeriod = period);
+
+        LiveTick(8);
+
+        Assert.Equal(buys ? 1 : 0, Deriv.Orders.Count);
+    }
+
+    [Fact]
+    public async Task The_Digit_Drought_Strategy_still_waits_the_Waiting_Time()
+    {
+        await RunningDrought(vm => vm.WaitingTime = "1");
+
+        LiveTick(4);
+        Deriv.Win(0.09m, _time.GetUtcNow());
+        LiveTick(5);
+        Assert.Single(Deriv.Orders);
+
+        Pass(TimeSpan.FromMinutes(1));
+        LiveTick(4);
+        Assert.Equal(2, Deriv.Orders.Count);
+    }
+
+    [Fact]
+    public async Task Each_record_names_the_Strategy_that_bought_it()
+    {
+        await RunningDrought();
+
+        LiveTick(4);
+        Deriv.Win(0.09m, _time.GetUtcNow());
+
+        Assert.Equal(StrategyKind.DigitDrought, Assert.Single(_recorder.Records).Strategy);
+        Assert.Equal(StrategyKind.DigitDrought, Assert.Single(Vm.Contracts).Strategy);
+    }
+
+    [Fact]
+    public async Task The_Strategy_cannot_be_changed_during_a_Strategy_Run()
+    {
+        await Running();
+
+        Vm.Strategy = StrategyKind.DigitDrought;
+
+        Assert.Equal(StrategyKind.Double, Vm.Strategy);
     }
 }
