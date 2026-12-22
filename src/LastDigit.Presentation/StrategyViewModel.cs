@@ -16,8 +16,9 @@ public enum WaitingUnit
 
 /// <summary>
 /// The Strategy window (docs/specs/strategy.md). While running, every live Tick of the bar's Tick Window is checked:
-/// once the Waiting Time has passed and no Contract is open, a Tick whose Last Digit is the Least Frequent Digit over the
-/// Timeline Length, while that digit has a Double within it, buys a Contract of the chosen type on that digit. It stops
+/// once the Waiting Time has passed and no Contract is open, a Tick whose Last Digit is the Least Frequent Digit, while
+/// that digit has a Double and has been absent for at least the Minimum Absence, buys a Contract of the chosen type on
+/// that digit. The digit, the Double and the absence are judged on the Timeline Length Ticks before that Tick. It stops
 /// on Stop, when Trade Mode goes off, the Symbol changes, the feed is not live, the Loss Limit is reached, or the window
 /// closes. One instance per open window; <see cref="Dispose"/> it when the window closes. UI thread only.
 /// </summary>
@@ -39,7 +40,6 @@ public sealed partial class StrategyViewModel : ObservableObject, IDisposable
     private decimal? _lossLimit;
     private decimal _nextStake;
     private DateTimeOffset? _nextAllowedAt;   // null: no Contract yet in this Strategy Run
-    private bool _contractOpen;
     private bool _disposed;
     private string _runSymbol = "";           // the Symbol the Strategy Run started on
 
@@ -75,6 +75,8 @@ public sealed partial class StrategyViewModel : ObservableObject, IDisposable
 
     public IReadOnlyList<WaitingUnit> WaitingUnits { get; } = [WaitingUnit.Minutes, WaitingUnit.Hours];
 
+    public IReadOnlyList<int> Absences { get; } = [.. Enumerable.Range(5, 6)];
+
     // ---- settings -------------------------------------------------------------------------------
 
     /// <summary>The Differs/Matches toggle: true buys Matches.</summary>
@@ -89,6 +91,10 @@ public sealed partial class StrategyViewModel : ObservableObject, IDisposable
 
     [ObservableProperty]
     public partial bool WinCompounding { get; set; }
+
+    /// <summary>How many Ticks right before the trigger must not end in the digit: 5 to 10.</summary>
+    [ObservableProperty]
+    public partial int MinimumAbsence { get; set; } = 5;
 
     [ObservableProperty]
     public partial int Duration { get; set; } = 1;
@@ -117,7 +123,8 @@ public sealed partial class StrategyViewModel : ObservableObject, IDisposable
 
     public bool AreSettingsEditable => !IsRunning;
 
-    public bool CanStart => !IsRunning && Trade.IsOn && _bar.Status == FeedStatus.Live && ValidationError.Length == 0;
+    public bool CanStart => !IsRunning && Trade.IsOn && !Trade.HasOpenContract && _bar.Status == FeedStatus.Live
+                            && ValidationError.Length == 0;
 
     /// <summary>What the Strategy is doing, in a few words.</summary>
     [ObservableProperty]
@@ -137,6 +144,10 @@ public sealed partial class StrategyViewModel : ObservableObject, IDisposable
 
     [ObservableProperty]
     public partial int Rejections { get; private set; }
+
+    /// <summary>Contracts whose result never arrived: maybe bought, maybe not (see the Deriv statement).</summary>
+    [ObservableProperty]
+    public partial int Unknowns { get; private set; }
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(NetProfitText))]
@@ -163,7 +174,7 @@ public sealed partial class StrategyViewModel : ObservableObject, IDisposable
         if (!CanStart)
             return;
         SaveSettings();
-        Wins = Losses = Rejections = 0;
+        Wins = Losses = Rejections = Unknowns = 0;
         NetProfit = 0;
         WinRateText = "—";
         Contracts.Clear();
@@ -229,9 +240,16 @@ public sealed partial class StrategyViewModel : ObservableObject, IDisposable
     partial void OnLossLimitEnabledChanged(bool value) => Validate();
     partial void OnLossLimitChanged(string value) => Validate();
     partial void OnDurationChanged(int value) => Validate();
+    partial void OnMinimumAbsenceChanged(int value) => Validate();
 
     private void OnTradeChanged(object? sender, PropertyChangedEventArgs e)
     {
+        if (e.PropertyName == nameof(TradeModeViewModel.HasOpenContract))
+        {
+            OnPropertyChanged(nameof(CanStart));
+            UpdateState();
+            return;
+        }
         if (e.PropertyName != nameof(TradeModeViewModel.IsOn))
             return;
         if (!Trade.IsOn)
@@ -266,15 +284,19 @@ public sealed partial class StrategyViewModel : ObservableObject, IDisposable
             return;
         }
         UpdateState();
-        if (_contractOpen || !Trade.IsOn || _nextAllowedAt is { } at && _time.GetUtcNow() < at)
+        if (Trade.HasOpenContract || !Trade.IsOn || _nextAllowedAt is { } at && _time.GetUtcNow() < at)
             return;
 
+        // Judge the Ticks before the new one, so the new Tick doesn't count against the digit it ends in.
         var ticks = _bar.Timeline.Ticks;
-        if (ticks.Count == 0)
+        var before = ticks.Count - 1;
+        var span = Math.Min(_bar.SelectedTimelineLength, before);
+        if (span < MinimumAbsence)
             return;
-        var newest = Math.Min(_bar.SelectedTimelineLength, ticks.Count);
-        var digit = LeastFrequentDigit(ticks, newest);
-        if (ticks[^1].LastDigit != digit || !HasDouble(ticks, newest, digit))
+        var digit = LeastFrequentDigit(ticks, before - span, before);
+        if (ticks[^1].LastDigit != digit
+            || !HasDouble(ticks, before - span, before, digit)
+            || !IsAbsent(ticks, before - MinimumAbsence, before, digit))
             return;
 
         _ = BuyAsync(new ContractOrder(_bar.SelectedSymbol.Code, IsMatches ? ContractType.Matches : ContractType.Differs, digit, Duration,
@@ -287,8 +309,6 @@ public sealed partial class StrategyViewModel : ObservableObject, IDisposable
     {
         var account = Trade.ActiveAccount!;
         var boughtAt = _time.GetUtcNow();
-        _contractOpen = true;
-        UpdateState();
         Log.Buying(_logger, order.Type, order.Digit, order.Duration, order.Stake);
 
         ContractOutcome outcome;
@@ -301,13 +321,30 @@ public sealed partial class StrategyViewModel : ObservableObject, IDisposable
             outcome = new ContractOutcome(ContractResult.Unknown, order.Stake, null, 0m, null, _time.GetUtcNow(), ex.Message);
         }
 
-        var record = new ContractRecord(boughtAt, outcome.SettledAt, account.Id, account.Kind, order.SymbolCode, order.Type, order.Digit,
-            order.Duration, outcome.Stake, outcome.Payout, outcome.Profit, outcome.Result, outcome.ContractId, outcome.Reason);
-        _recorder.Record(record);
-        Log.Recorded(_logger, record.Result, record.Type, record.Digit, record.Stake, record.Profit, record.ContractId, record.Reason ?? "");
+        // Whatever happens below, the Strategy must go on (or stop) normally: never stay stuck on this Contract.
+        try
+        {
+            var record = new ContractRecord(boughtAt, outcome.SettledAt, account.Id, account.Kind, order.SymbolCode, order.Type,
+                order.Digit, order.Duration, outcome.Stake, outcome.Payout, outcome.Profit, outcome.Result, outcome.ContractId,
+                outcome.Reason);
+            Log.Recorded(_logger, record.Result, record.Type, record.Digit, record.Stake, record.Profit, record.ContractId,
+                record.Reason ?? "");
+            Contracts.Insert(0, record);
+            _recorder.Record(record);
+        }
+        catch (Exception ex)
+        {
+            Log.RecordFailed(_logger, ex);
+        }
+        finally
+        {
+            Count(outcome);
+        }
+    }
 
-        _contractOpen = false;
-        Contracts.Insert(0, record);
+    /// <summary>Adds the outcome to the Strategy Run's results and decides the next Stake, wait and whether to stop.</summary>
+    private void Count(ContractOutcome outcome)
+    {
         switch (outcome.Result)
         {
             case ContractResult.Won:
@@ -316,8 +353,11 @@ public sealed partial class StrategyViewModel : ObservableObject, IDisposable
             case ContractResult.Lost:
                 Losses++;
                 break;
-            default:
+            case ContractResult.Rejected:
                 Rejections++;
+                break;
+            default:
+                Unknowns++;
                 break;
         }
         NetProfit += outcome.Profit;
@@ -327,20 +367,22 @@ public sealed partial class StrategyViewModel : ObservableObject, IDisposable
         _nextStake = outcome.Result == ContractResult.Won && WinCompounding
             ? Cents(outcome.Stake + outcome.Profit)
             : _baseStake;
-        _nextAllowedAt = (outcome.SettledAt ?? _time.GetUtcNow()) + _waitingTime;
-        if (outcome.SettledAt is { } settledAt && settledAt < _time.GetUtcNow() - TimeSpan.FromMinutes(1))
-            _nextAllowedAt = _time.GetUtcNow() + _waitingTime;   // a settle time far in the past (clock skew): count from now
+        var now = _time.GetUtcNow();
+        var from = outcome.SettledAt is { } settledAt && settledAt <= now && settledAt > now - TimeSpan.FromMinutes(1) ? settledAt : now;
+        _nextAllowedAt = from + _waitingTime;
 
-        if (IsRunning && _lossLimit is { } limit && NetProfit <= -limit)
+        if (outcome.Result == ContractResult.Unknown)
+            StopRun($"A Contract's result is unknown: {outcome.Reason}");
+        else if (_lossLimit is { } limit && NetProfit <= -limit)
             StopRun($"The Loss Limit of {limit.ToString("0.00", CultureInfo.InvariantCulture)} was reached (net {NetProfitText}).");
         UpdateState();
     }
 
-    /// <summary>The digit with the fewest of the newest <paramref name="newest"/> Ticks; the smallest on a tie.</summary>
-    private static int LeastFrequentDigit(IReadOnlyList<Tick> ticks, int newest)
+    /// <summary>The digit with the fewest Ticks in [<paramref name="from"/>, <paramref name="to"/>); the smallest on a tie.</summary>
+    private static int LeastFrequentDigit(IReadOnlyList<Tick> ticks, int from, int to)
     {
         var counts = new int[10];
-        for (var i = ticks.Count - newest; i < ticks.Count; i++)
+        for (var i = from; i < to; i++)
             counts[ticks[i].LastDigit]++;
         var least = 0;
         for (var d = 1; d < 10; d++)
@@ -351,15 +393,26 @@ public sealed partial class StrategyViewModel : ObservableObject, IDisposable
         return least;
     }
 
-    /// <summary>Whether two consecutive Ticks among the newest <paramref name="newest"/> both end in <paramref name="digit"/>.</summary>
-    private static bool HasDouble(IReadOnlyList<Tick> ticks, int newest, int digit)
+    /// <summary>Whether two consecutive Ticks in [<paramref name="from"/>, <paramref name="to"/>) both end in <paramref name="digit"/>.</summary>
+    private static bool HasDouble(IReadOnlyList<Tick> ticks, int from, int to, int digit)
     {
-        for (var i = ticks.Count - newest + 1; i < ticks.Count; i++)
+        for (var i = from + 1; i < to; i++)
         {
             if (ticks[i].LastDigit == digit && ticks[i - 1].LastDigit == digit)
                 return true;
         }
         return false;
+    }
+
+    /// <summary>Whether no Tick in [<paramref name="from"/>, <paramref name="to"/>) ends in <paramref name="digit"/>.</summary>
+    private static bool IsAbsent(IReadOnlyList<Tick> ticks, int from, int to, int digit)
+    {
+        for (var i = from; i < to; i++)
+        {
+            if (ticks[i].LastDigit == digit)
+                return false;
+        }
+        return true;
     }
 
     // ---- helpers ----------------------------------------------------------------------------
@@ -384,10 +437,10 @@ public sealed partial class StrategyViewModel : ObservableObject, IDisposable
         NextStakeText = IsRunning ? _nextStake.ToString("0.00", CultureInfo.InvariantCulture) : "";
         if (!IsRunning)
         {
-            StateText = _contractOpen ? "Stopped · a Contract is still open" : "Stopped";
+            StateText = Trade.HasOpenContract ? "Stopped · a Contract is still open" : "Stopped";
             return;
         }
-        if (_contractOpen)
+        if (Trade.HasOpenContract)
         {
             StateText = "Contract open";
             return;
@@ -411,6 +464,8 @@ public sealed partial class StrategyViewModel : ObservableObject, IDisposable
             error = "The Waiting Time must be from 1 minute to 24 hours.";
         else if (Duration is < 1 or > 10)
             error = "The Duration must be from 1 to 10 ticks.";
+        else if (MinimumAbsence is < 5 or > 10)
+            error = "The Minimum Absence must be from 5 to 10 ticks.";
         else if (LossLimitEnabled && (!TryParseAmount(LossLimit, out var limit) || limit <= 0))
             error = "Enter a Loss Limit above 0, or switch it off.";
 
@@ -444,6 +499,8 @@ public sealed partial class StrategyViewModel : ObservableObject, IDisposable
         WinCompounding = _settings.GetString(SettingKeys.StrategyWinCompounding) == "true";
         if (int.TryParse(_settings.GetString(SettingKeys.StrategyDuration), CultureInfo.InvariantCulture, out var duration))
             Duration = duration;
+        if (int.TryParse(_settings.GetString(SettingKeys.StrategyMinimumAbsence), CultureInfo.InvariantCulture, out var absence))
+            MinimumAbsence = absence;
         WaitingTime = _settings.GetString(SettingKeys.StrategyWaitingTime) ?? WaitingTime;
         if (Enum.TryParse<WaitingUnit>(_settings.GetString(SettingKeys.StrategyWaitingUnit), out var unit))
             WaitingUnit = unit;
@@ -457,6 +514,7 @@ public sealed partial class StrategyViewModel : ObservableObject, IDisposable
         _settings.SetString(SettingKeys.StrategyBaseStake, BaseStake.Trim());
         _settings.SetString(SettingKeys.StrategyWinCompounding, WinCompounding ? "true" : "false");
         _settings.SetString(SettingKeys.StrategyDuration, Duration.ToString(CultureInfo.InvariantCulture));
+        _settings.SetString(SettingKeys.StrategyMinimumAbsence, MinimumAbsence.ToString(CultureInfo.InvariantCulture));
         _settings.SetString(SettingKeys.StrategyWaitingTime, WaitingTime.Trim());
         _settings.SetString(SettingKeys.StrategyWaitingUnit, WaitingUnit.ToString());
         _settings.SetString(SettingKeys.StrategyLossLimitEnabled, LossLimitEnabled ? "true" : "false");
@@ -477,6 +535,9 @@ public sealed partial class StrategyViewModel : ObservableObject, IDisposable
             Message = "Contract {Result}: {Type} {Digit}, stake {Stake}, profit {Profit}, id {ContractId} {Reason}")]
         public static partial void Recorded(ILogger logger, ContractResult result, ContractType type, int digit, decimal stake,
             decimal profit, long? contractId, string reason);
+
+        [LoggerMessage(Level = LogLevel.Error, Message = "Recording a Contract failed")]
+        public static partial void RecordFailed(ILogger logger, Exception exception);
 
         [LoggerMessage(Level = LogLevel.Information, Message = "Strategy stopped: {Reason}")]
         public static partial void Stopped(ILogger logger, string reason);

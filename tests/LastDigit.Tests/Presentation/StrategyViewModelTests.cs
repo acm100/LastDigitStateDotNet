@@ -48,11 +48,11 @@ public sealed class StrategyViewModelTests : IAsyncDisposable
     }
 
     /// <summary>
-    /// 180 Ticks of every digit but 7, then a Double of 7: the Least Frequent Digit is 7 (twice) and it has a Double.
-    /// Filler ticks and a few more 7s keep it that way.
+    /// 180 Ticks of every digit but 7, a Double of 7, then 9 more without 7: the Least Frequent Digit is 7 (twice), it
+    /// has a Double, and it has been absent for 9 Ticks. Filler ticks and a few more 7s keep it that way.
     /// </summary>
     private static int[] SevenIsRareWithDouble() =>
-        [.. Enumerable.Repeat(Fillers, 20).SelectMany(d => d), 7, 7];
+        [.. Enumerable.Repeat(Fillers, 20).SelectMany(d => d), 7, 7, .. Fillers];
 
     private static readonly int[] Fillers = [0, 1, 2, 3, 4, 5, 6, 8, 9];
     private int _filler;
@@ -110,7 +110,7 @@ public sealed class StrategyViewModelTests : IAsyncDisposable
     [Fact]
     public async Task Without_a_Double_of_the_Least_Frequent_Digit_nothing_is_bought()
     {
-        int[] sevenTwiceApart = [.. Enumerable.Repeat(Fillers, 20).SelectMany(d => d), 7, 0, 7, 0];
+        int[] sevenTwiceApart = [.. Enumerable.Repeat(Fillers, 20).SelectMany(d => d), 7, 0, 7, .. Fillers];
         await Running(sevenTwiceApart);
 
         LiveTick(7);
@@ -121,7 +121,8 @@ public sealed class StrategyViewModelTests : IAsyncDisposable
     [Fact]
     public async Task On_a_tie_the_smaller_digit_is_the_Least_Frequent_Digit()
     {
-        int[] fourAndSevenDoubled = [.. Enumerable.Repeat(new[] { 0, 1, 2, 3, 5, 6, 8, 9 }, 5).SelectMany(d => d), 7, 7, 4, 4];
+        int[] others = [0, 1, 2, 3, 5, 6, 8, 9];
+        int[] fourAndSevenDoubled = [.. Enumerable.Repeat(others, 5).SelectMany(d => d), 7, 7, 4, 4, .. others];
         await Running(fourAndSevenDoubled);
 
         LiveTick(7);
@@ -175,8 +176,43 @@ public sealed class StrategyViewModelTests : IAsyncDisposable
         Assert.Single(Deriv.Orders);
 
         Pass(TimeSpan.FromSeconds(1));
+        foreach (var filler in Fillers.Take(5))
+            LiveTick(filler);   // the 7 just seen must be absent for the Minimum Absence again
         LiveTick(7);
         Assert.Equal(2, Deriv.Orders.Count);
+    }
+
+    [Theory]
+    [InlineData(5, 4, false)]
+    [InlineData(5, 5, true)]
+    [InlineData(10, 9, false)]
+    [InlineData(10, 10, true)]
+    public async Task The_digit_must_have_been_absent_for_the_Minimum_Absence(int minimumAbsence, int ticksSince, bool buys)
+    {
+        int[] history = [.. Enumerable.Repeat(Fillers, 20).SelectMany(d => d), 7, 7, .. Enumerable.Range(0, ticksSince).Select(i => Fillers[i % Fillers.Length])];
+        await Running(history, vm => vm.MinimumAbsence = minimumAbsence);
+
+        LiveTick(7);
+
+        Assert.Equal(buys ? 1 : 0, Deriv.Orders.Count);
+    }
+
+    [Fact]
+    public async Task The_triggering_tick_is_not_counted_in_the_frequencies_it_is_tested_against()
+    {
+        // Before the trigger, 3 has 20 (with a Double) and 1 has 21: 3 is least frequent. The trigger tick would make
+        // it 21, tying with 1 (which would win the tie), but it is judged on the Ticks before it.
+        int[] withoutOneAndThree = [0, 2, 4, 5, 6, 7, 8, 9];
+        int[] history =
+        [
+            .. Enumerable.Repeat(withoutOneAndThree, 21).SelectMany(d => d), .. Enumerable.Repeat(1, 21),
+            .. Enumerable.Repeat(new[] { 3, 0 }, 18).SelectMany(d => d), 3, 3, .. withoutOneAndThree,
+        ];
+        await Running(history);
+
+        LiveTick(3);
+
+        Assert.Equal(3, Assert.Single(Deriv.Orders).Digit);
     }
 
     // ---- stake ----------------------------------------------------------------------------------
@@ -317,6 +353,62 @@ public sealed class StrategyViewModelTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task Start_waits_until_the_previous_runs_Contract_has_settled()
+    {
+        await Running();
+        LiveTick(7);
+
+        Vm.StopCommand.Execute(null);
+        Assert.False(Vm.CanStart);
+
+        Deriv.Lose(_time.GetUtcNow());
+        Assert.True(Vm.CanStart);
+        Assert.Equal(1, Vm.Losses);   // the old run's result stays in the old run
+        Vm.StartCommand.Execute(null);
+        Assert.Equal(0, Vm.Losses);
+    }
+
+    [Fact]
+    public async Task A_new_window_does_not_buy_while_a_closed_windows_Contract_is_still_open()
+    {
+        await Running();
+        LiveTick(7);
+        Vm.Dispose();
+
+        using var next = NewWindow();
+        Assert.False(next.CanStart);
+        Deriv.Win(0.09m, _time.GetUtcNow());
+        Assert.True(next.CanStart);
+    }
+
+    [Fact]
+    public async Task A_failing_recorder_does_not_jam_the_Strategy()
+    {
+        _recorder.Fail = true;
+        await Running(setUp: vm => vm.WaitingTime = "1");
+        LiveTick(7);
+
+        Deriv.Win(0.09m, _time.GetUtcNow());
+        Pass(TimeSpan.FromMinutes(1));
+        LiveTick(7);
+
+        Assert.Equal(2, Deriv.Orders.Count);
+    }
+
+    [Fact]
+    public async Task An_unknown_result_is_counted_apart_and_stops_the_Strategy()
+    {
+        await Running();
+        LiveTick(7);
+
+        Deriv.Unknown("No answer to the purchase; check the statement on Deriv.", _time.GetUtcNow());
+
+        Assert.Equal((0, 1), (Vm.Rejections, Vm.Unknowns));
+        Assert.False(Vm.IsRunning);
+        Assert.Contains("statement", Vm.StopReason);
+    }
+
+    [Fact]
     public async Task Closing_the_window_stops_it_but_a_bought_Contract_is_still_recorded()
     {
         await Running();
@@ -396,12 +488,13 @@ public sealed class StrategyViewModelTests : IAsyncDisposable
             vm.WaitingUnit = WaitingUnit.Hours;
             vm.LossLimitEnabled = false;
             vm.LossLimit = "30";
+            vm.MinimumAbsence = 8;
         });
 
         using var next = NewWindow();
 
-        Assert.Equal((true, "2.50", true, 3, "4", WaitingUnit.Hours, false, "30"),
+        Assert.Equal((true, "2.50", true, 3, "4", WaitingUnit.Hours, false, "30", 8),
             (next.IsMatches, next.BaseStake, next.WinCompounding, next.Duration, next.WaitingTime, next.WaitingUnit,
-                next.LossLimitEnabled, next.LossLimit));
+                next.LossLimitEnabled, next.LossLimit, next.MinimumAbsence));
     }
 }

@@ -181,6 +181,23 @@ public sealed partial class DerivContractTests : IAsyncLifetime
         await closing;
     }
 
+    [Fact]
+    public async Task A_result_that_never_arrives_ends_as_unknown_instead_of_waiting_forever()
+    {
+        var buying = _connection.BuyAsync(Differs7, CancellationToken.None);
+        Server.ServerSends(Proposal(await Sent("\"proposal\":1")));
+        Server.ServerSends(Bought(await Sent("\"buy\":")));
+        var follow = await Sent("\"proposal_open_contract\":1");
+        Server.ServerSends(Error(follow, "proposal_open_contract", "InvalidContractId", "Contract not found."));
+
+        await Eventually.True(() => TryAdvance(TimeSpan.FromSeconds(10)) && buying.IsCompleted, "the wait ends");
+
+        var outcome = await buying;
+        Assert.Equal(ContractResult.Unknown, outcome.Result);
+        Assert.Equal(555, outcome.ContractId);
+        Assert.Contains("statement", outcome.Reason);
+    }
+
     private bool TryAdvance(TimeSpan by)
     {
         _time.Advance(by);

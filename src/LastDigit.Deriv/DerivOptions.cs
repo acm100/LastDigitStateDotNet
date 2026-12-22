@@ -57,6 +57,12 @@ public sealed class DerivOptions
     /// <summary>OAuth scopes asked for: trading operations, which include listing accounts.</summary>
     public string Scope { get; set; } = "trade";
 
+    /// <summary>
+    /// How long a bought Contract may take to report its result (at most 10 ticks, plus reconnects) before it counts as
+    /// unknown, so a lost update can never leave the Strategy waiting forever.
+    /// </summary>
+    public TimeSpan SettleTimeout { get; set; } = TimeSpan.FromMinutes(2);
+
     /// <summary>How long closing the trade connection waits for bought Contracts to settle.</summary>
     public TimeSpan SettleGrace { get; set; } = TimeSpan.FromSeconds(60);
 

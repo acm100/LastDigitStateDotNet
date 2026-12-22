@@ -103,8 +103,16 @@ internal sealed partial class DerivTradeConnection : ITradeConnection
         {
             if (_current is { } transport)
                 await TrySendAsync(transport, DerivRequests.OpenContractAndSubscribe(bought.ContractId, NextReqId())).ConfigureAwait(false);
-            // If the connection is down, the reconnect asks for the Contract again.
-            var settled = await open.Settled.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+            // If the connection is down, the reconnect asks for the Contract again (_current is set before it does).
+            OpenContractMessage settled;
+            try
+            {
+                settled = await open.Settled.Task.WaitAsync(_options.SettleTimeout, _time, cancellationToken).ConfigureAwait(false);
+            }
+            catch (TimeoutException)
+            {
+                throw new TimeoutException($"no result within {_options.SettleTimeout.TotalMinutes:0} minutes");
+            }
             return Settled(bought, settled);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
@@ -221,15 +229,18 @@ internal sealed partial class DerivTradeConnection : ITradeConnection
         try
         {
             await transport.ConnectAsync(url, cancellationToken).ConfigureAwait(false);
+            // Up before asking for open Contracts: a Contract bought meanwhile either is in _open by the loop below,
+            // or finds _current set and asks for itself, so none is missed.
+            _current = transport;
             await SendAsync(transport, DerivRequests.BalanceAndSubscribe(NextReqId()), cancellationToken).ConfigureAwait(false);
             foreach (var contractId in _open.Keys)   // bought before the drop: ask for their results again
                 await SendAsync(transport, DerivRequests.OpenContractAndSubscribe(contractId, NextReqId()), cancellationToken).ConfigureAwait(false);
-            _current = transport;
             Log.Connected(_logger, Account.Id, Account.Kind);
             return transport;
         }
         catch
         {
+            DropConnection(transport);
             await transport.DisposeAsync().ConfigureAwait(false);
             throw;
         }

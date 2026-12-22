@@ -57,7 +57,7 @@
         </Grid>
 
         <!-- Settings (locked while running) -->
-        <Grid Grid.Row="1" ColumnDefinitions="150,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto" RowSpacing="8" ColumnSpacing="10"
+        <Grid Grid.Row="1" ColumnDefinitions="150,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto" RowSpacing="8" ColumnSpacing="10"
               IsEnabled="{Binding AreSettingsEditable}">
             <Label Text="Contract" />
             <HorizontalStackLayout Grid.Column="1" Spacing="0">
@@ -102,8 +102,15 @@
                 <Label Text="after each Contract settles" TextColor="{x:Static ui:Palette.Muted}" />
             </HorizontalStackLayout>
 
-            <Label Grid.Row="5" Text="Loss limit" />
-            <HorizontalStackLayout Grid.Row="5" Grid.Column="1" Spacing="6">
+            <Label Grid.Row="5" Text="Minimum absence" />
+            <HorizontalStackLayout Grid.Row="5" Grid.Column="1" Spacing="8">
+                <Picker WidthRequest="120" ItemsSource="{Binding Absences}" SelectedItem="{Binding MinimumAbsence}"
+                        ItemDisplayBinding="{Binding ., StringFormat='{0} ticks', x:DataType=x:Int32}" />
+                <Label Text="the digit must not appear in the ticks just before" TextColor="{x:Static ui:Palette.Muted}" />
+            </HorizontalStackLayout>
+
+            <Label Grid.Row="6" Text="Loss limit" />
+            <HorizontalStackLayout Grid.Row="6" Grid.Column="1" Spacing="6">
                 <CheckBox IsChecked="{Binding LossLimitEnabled}" Color="{x:Static ui:Palette.Accent}" VerticalOptions="Center" />
                 <Entry Text="{Binding LossLimit}" WidthRequest="100" Keyboard="Numeric" IsEnabled="{Binding LossLimitEnabled}" />
                 <Label Text="stop when the run's net loss reaches this" TextColor="{x:Static ui:Palette.Muted}" />
@@ -127,6 +134,7 @@
             <Label Text="{Binding Wins, StringFormat='Wins {0}'}" TextColor="{x:Static ui:Palette.Live}" FontAttributes="Bold" />
             <Label Text="{Binding Losses, StringFormat='Losses {0}'}" TextColor="{x:Static ui:Palette.Down}" FontAttributes="Bold" />
             <Label Text="{Binding Rejections, StringFormat='Rejected {0}'}" TextColor="{x:Static ui:Palette.Muted}" />
+            <Label Text="{Binding Unknowns, StringFormat='Unknown {0}'}" TextColor="{x:Static ui:Palette.Muted}" />
             <Label Text="{Binding WinRateText, StringFormat='Win rate {0}'}" />
             <Label Text="{Binding NetProfitText, StringFormat='Net {0}'}" FontAttributes="Bold" />
             <Label Text="{Binding NextStakeText, StringFormat='Next stake {0}'}" TextColor="{x:Static ui:Palette.Muted}" />

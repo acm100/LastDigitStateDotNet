@@ -205,6 +205,9 @@ internal sealed class ScriptedConnection(Account account) : ITradeConnection
     public void Reject(string reason, DateTimeOffset at) => Settle(o => new ContractOutcome(
         ContractResult.Rejected, o.Stake, null, 0m, null, at, reason));
 
+    public void Unknown(string reason, DateTimeOffset at) => Settle(o => new ContractOutcome(
+        ContractResult.Unknown, o.Stake, null, 0m, 1000 + _orders.Count, at, reason));
+
     private void Settle(Func<ContractOrder, ContractOutcome> outcome)
     {
         var (order, pending) = _orders[^1];
@@ -229,5 +232,13 @@ internal sealed class MemoryRecorder : IContractRecorder
 
     public string Folder => "trades";
 
-    public void Record(ContractRecord record) => Records.Add(record);
+    /// <summary>Throws on every record, like a recorder hitting an unexpected error.</summary>
+    public bool Fail { get; set; }
+
+    public void Record(ContractRecord record)
+    {
+        if (Fail)
+            throw new InvalidOperationException("Simulated recorder failure.");
+        Records.Add(record);
+    }
 }

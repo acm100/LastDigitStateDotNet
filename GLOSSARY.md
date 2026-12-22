@@ -54,6 +54,10 @@ _Avoid_: Lowest digit, rarest digit, cold digit
 Two consecutive **Ticks** with the same **Last Digit**, such as …3, 7, 7, 2….
 _Avoid_: Pair, repeat, twin
 
+**Minimum Absence**:
+How many **Ticks** right before the triggering **Tick** must not end in the **Strategy**'s digit: 5 to 10.
+_Avoid_: Gap, cooldown, quiet period
+
 **Digit Timelines**:
 A separate view with one **Timeline** for each digit 0–9, over the same **Ticks** and **Timeline Length**, so every **Tick** marks exactly one of the ten lines.
 _Avoid_: Overview, board, grid, all timelines
@@ -113,7 +117,7 @@ How many **Ticks** a **Contract** runs: 1 to 10.
 _Avoid_: Expiry, expiration time, length
 
 **Strategy**:
-The automatic buying of **Contracts** in **Trade Mode**, one at a time: once the **Waiting Time** has passed, the first live **Tick** whose **Last Digit** is the **Least Frequent Digit**, while that digit has at least one **Double** within the **Timeline Length**, triggers a **Contract** of the chosen type (Matches or Differs) on that digit.
+The automatic buying of **Contracts** in **Trade Mode**, one at a time: once the **Waiting Time** has passed, the first live **Tick** whose **Last Digit** is the **Least Frequent Digit**, while that digit has at least one **Double** and has been absent for the **Minimum Absence**, triggers a **Contract** of the chosen type (Matches or Differs) on that digit. The digit, the **Double** and the absence are judged on the **Timeline Length** of **Ticks** before the triggering one.
 _Avoid_: Bot, auto-trader, algorithm, system
 
 **Base Stake**:

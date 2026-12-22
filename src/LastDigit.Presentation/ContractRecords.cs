@@ -93,9 +93,9 @@ public sealed partial class CsvContractRecorder : IContractRecorder
                 writer.WriteLine(Row(record));
             }
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        catch (Exception ex)
         {
-            Log.WriteFailed(_logger, ex);
+            Log.WriteFailed(_logger, ex);   // the record still reaches the window and the log
         }
     }
 
