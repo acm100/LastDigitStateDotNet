@@ -69,11 +69,12 @@ public sealed class OnnxModelLoaderTests : IDisposable
 
         // tiny-model.json: a frequency model for R_100 at Duration 1 that failed the gate, 9,000 of 10,000 won in each period
         Assert.Equal(("R_100", 1, "frequency", "Frequency counts"),
-            (description.Symbol, description.Duration, description.Name, description.Title));
+            (description.SymbolCode, description.Duration, description.Kind, description.Title));
         Assert.Equal(ModelFeatures.Version, description.FeatureVersion);
         Assert.False(description.Trusted);
         Assert.False(description.Gate.Passed);
         Assert.True(description.Gate.Judged);
+        Assert.Equal("failed", description.Gate.Text);
         Assert.Equal(3, description.Gate.Periods.Count);
         Assert.All(description.Gate.Periods, period =>
             Assert.Equal(new GatePeriod(10_000, 9_000, 0.9, 0.917431, 1.0, false), period));
@@ -91,7 +92,7 @@ public sealed class OnnxModelLoaderTests : IDisposable
     private void AssertRefusedOnly(string stem, string reason)
     {
         var model = Assert.Single(Load());   // the good one beside it still loads
-        Assert.Equal("R_100-1t-frequency", model.Description.Symbol + "-" + model.Description.Duration + "t-" + model.Description.Name);
+        Assert.Equal(("R_100", 1), (model.Description.SymbolCode, model.Description.Duration));
         var refusal = Assert.Single(_log.Entries, e => e.Level == LogLevel.Warning);
         Assert.Contains(stem, refusal.Message);
         Assert.Contains(reason, refusal.Message);
@@ -105,6 +106,31 @@ public sealed class OnnxModelLoaderTests : IDisposable
         AddBrokenModel("R_100-2t-frequency", json => json[..(json.Length / 2)]);
 
         AssertRefusedOnly("R_100-2t-frequency", "description");
+    }
+
+    [Theory]
+    [InlineData("\"duration\": 1,", "\"duration\": 1.5,")]            // a number of another kind
+    [InlineData("\"symbol\": \"R_100\",", "\"symbol\": null,")]       // a name that is missing
+    [InlineData("\"gate\": {", "\"gate\": null, \"x\": {")]          // a part that is missing
+    public void A_model_whose_description_has_a_wrong_value_is_refused_and_the_reason_logged(string value, string wrong)
+    {
+        AddTinyModel();
+        AddBrokenModel("R_100-2t-frequency", json =>
+        {
+            Assert.Contains(value, json);
+            return json.Replace(value, wrong);
+        });
+
+        AssertRefusedOnly("R_100-2t-frequency", "description");
+    }
+
+    [Fact]
+    public void A_model_expecting_another_number_of_features_is_refused_and_the_reason_logged()
+    {
+        AddTinyModel();
+        AddBrokenModel("R_100-2t-frequency", json => json.Replace("\"feature_size\": 175,", "\"feature_size\": 174,"));
+
+        AssertRefusedOnly("R_100-2t-frequency", "174 features");
     }
 
     [Fact]
