@@ -52,3 +52,16 @@ The gate passes a model only if each of the three test periods has at least 10,0
 **Backtests:** the Double, Digit Drought and Over/Under **Strategies** are reimplemented in Python (`backtest.py`) with the bar's exact rules, checked on the same **Tick** sequences as the C# Strategy tests. They are replayed over the test periods with the bar's **Tick Window** of 1000 **Ticks**, one **Contract** at a time and the shortest **Waiting Time** (1 minute), per **Duration** and per setting (Differs or Matches, **Minimum Absence** 5 or 10, **Average Period** 5 or 20, **Timeline Length** 100 or 1000 for Over/Under). With a 1-minute **Waiting Time** a test period of a few days holds only a few thousand **Contracts**, so as the bar runs them they can't reach the gate's 10,000 (the report works out the most). Each also shows the rule alone, without the **Waiting Time**, for reference. A **Strategy** whose **Contracts** have no payout yet is listed as not judged.
 
 The report, `YYYY-MM-DD-study-R_100.md`, goes to `research/reports/` and is committed. It holds the data period, gaps, the payout table used, **Break-even Rates**, win rates, p-values and the verdict, and no personal data. For reference it also shows what buying the best **Contract** on every **Tick** would have won without the **Minimum Edge**.
+
+## The features
+
+`features.py` defines what a model sees, version 1: 175 whole numbers per **Tick**, from the bar's **Tick Window** (that **Tick** and up to 999 before it, never a later one):
+- the **Ticks** held;
+- each digit's count over the newest 50, 100, 250 and 1000 **Ticks**;
+- **Doubles** per digit among the newest 100;
+- the **Ticks** since each digit last appeared;
+- the **Jump Volatility**'s averages at **Average Periods** 5 and 20;
+- the last 10 price changes in pips;
+- the last 100 **Last Digits**.
+
+The bar computes the same in `LastDigit.Core/ModelFeatures.cs` (ADR 0005). `feature-test-vectors.json` holds hand-checked cases that both test suites must reproduce exactly. Change a feature and you must bump the feature version in all three places.
