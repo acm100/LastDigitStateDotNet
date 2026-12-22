@@ -11,6 +11,7 @@ from typing import Any
 
 from digitstudy.collector import PAGE_SIZE, DerivError, Summary, collect, default_root
 from digitstudy.deriv import PUBLIC_ENDPOINT, PublicConnection
+from digitstudy.ladder import FIXTURE, default_models_folder, write_fixture
 from digitstudy.payouts import Source, build_table, default_trades_folder, table_path
 from digitstudy.report import REPORTS, study_report
 
@@ -59,14 +60,21 @@ def main() -> None:
     reporting.add_argument("--symbol", default="R_100")
     reporting.add_argument("--root", type=Path, default=default_root(), help="the research data folder")
     reporting.add_argument("--reports", type=Path, default=REPORTS, help="where the report goes (committed)")
+    reporting.add_argument("--models", type=Path, default=default_models_folder(),
+                           help="where the models go (default: local app data, where the bar looks)")
+    commands.add_parser("fixture", help="write the tiny model the bar's tests load (tests/LastDigit.Tests/Fixtures)")
     arguments = parser.parse_args()
 
     if arguments.command == "payouts":
         report_payouts(arguments.symbol, arguments.root, arguments.trades)
         return
+    if arguments.command == "fixture":
+        write_fixture()
+        print(f"Fixture: {FIXTURE}")
+        return
     if arguments.command == "report":
         path = study_report(root=arguments.root, symbol=arguments.symbol, reports=arguments.reports,
-                                      today=datetime.now(timezone.utc).date())
+                            today=datetime.now(timezone.utc).date(), models=arguments.models)
         print(f"Report: {path}")
         return
 

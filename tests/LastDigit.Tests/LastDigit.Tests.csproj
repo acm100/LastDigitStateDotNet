@@ -18,8 +18,17 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- The feature test vectors shared with the digit study (ADR 0005). -->
+    <None Include="..\..\research\feature-test-vectors.json" Link="feature-test-vectors.json"
+          CopyToOutputDirectory="PreserveNewest" />
+    <!-- A tiny real model written by `digitstudy fixture`, with its description and expected probabilities. -->
+    <None Include="Fixtures\**" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\..\src\LastDigit.Core\LastDigit.Core.csproj" />
     <ProjectReference Include="..\..\src\LastDigit.Deriv\LastDigit.Deriv.csproj" />
+    <ProjectReference Include="..\..\src\LastDigit.Models\LastDigit.Models.csproj" />
     <ProjectReference Include="..\..\src\LastDigit.Presentation\LastDigit.Presentation.csproj" />
   </ItemGroup>
 

@@ -254,3 +254,57 @@ internal sealed class MemoryRecorder : IContractRecorder
         Records.Add(record);
     }
 }
+
+/// <summary>A model the test controls: it gives <see cref="Predict"/>'s probabilities and keeps the features it saw.</summary>
+internal sealed class FakeDigitModel(ModelDescription description, Func<IReadOnlyList<int>, double[]> predict) : IDigitModel
+{
+    public ModelDescription Description { get; } = description;
+
+    public List<IReadOnlyList<int>> Seen { get; } = [];
+
+    public bool IsDisposed { get; private set; }
+
+    public IReadOnlyList<double> Predict(IReadOnlyList<int> features)
+    {
+        Seen.Add(features);
+        return predict(features);
+    }
+
+    public void Dispose() => IsDisposed = true;
+
+    /// <summary>A model of <paramref name="kind"/> for <paramref name="symbolCode"/> at <paramref name="duration"/>.</summary>
+    public static FakeDigitModel For(string symbolCode, int duration, double[] probabilities, string kind = "gru",
+        bool trusted = false, bool? gatePassed = null) =>
+        new(new ModelDescription(symbolCode, duration, kind, kind + " model", ModelFeatures.Version, trusted,
+                new GateVerdict(gatePassed ?? trusted, Judged: true, "", []), "a test"),
+            _ => probabilities);
+}
+
+/// <summary>The models folder, as the test fills it.</summary>
+internal sealed class FakeModelSource : IDigitModelSource
+{
+    public List<FakeDigitModel> Models { get; } = [];
+
+    public IReadOnlyList<IDigitModel> Load() => [.. Models];
+}
+
+/// <summary>A payout table the test fills, the same for every Volatility index.</summary>
+internal sealed class MemoryPayoutTable : IPayoutTableSource
+{
+    public Dictionary<DigitContract, decimal> Payouts { get; } = [];
+
+    public IReadOnlyDictionary<DigitContract, decimal> Load(string symbolCode) => Payouts;
+}
+
+/// <summary>Keeps every message logged, as written.</summary>
+internal sealed class RecordingLogger<T> : Microsoft.Extensions.Logging.ILogger<T>
+{
+    public List<string> Lines { get; } = [];
+
+    public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+    public bool IsEnabled(Microsoft.Extensions.Logging.LogLevel logLevel) => true;
+
+    public void Log<TState>(Microsoft.Extensions.Logging.LogLevel logLevel, Microsoft.Extensions.Logging.EventId eventId,
+        TState state, Exception? exception, Func<TState, Exception?, string> formatter) => Lines.Add(formatter(state, exception));
+}

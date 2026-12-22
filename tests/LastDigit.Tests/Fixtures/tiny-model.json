@@ -1,0 +1,64 @@
+{
+ "symbol": "R_100",
+ "duration": 1,
+ "model": "frequency",
+ "title": "Frequency counts",
+ "feature_version": 1,
+ "feature_size": 175,
+ "input": "features",
+ "output": "probabilities",
+ "trusted": false,
+ "gate": {
+  "passed": false,
+  "judged": true,
+  "not_judged": "",
+  "minimum_edge": 0.01,
+  "periods": [
+   {
+    "contracts": 10000,
+    "wins": 9000,
+    "win_rate": 0.9,
+    "break_even_rate": 0.917431,
+    "p_value": 1.0,
+    "passed": false
+   },
+   {
+    "contracts": 10000,
+    "wins": 9000,
+    "win_rate": 0.9,
+    "break_even_rate": 0.917431,
+    "p_value": 1.0,
+    "passed": false
+   },
+   {
+    "contracts": 10000,
+    "wins": 9000,
+    "win_rate": 0.9,
+    "break_even_rate": 0.917431,
+    "p_value": 1.0,
+    "passed": false
+   }
+  ]
+ },
+ "lower_log_loss_than_simpler_models": false,
+ "training": {
+  "first": "1970-01-01T00:00:00+00:00",
+  "last": "1970-01-01T00:01:58+00:00"
+ },
+ "test_periods": [
+  {
+   "first": "1970-01-01T00:02:00+00:00",
+   "last": "1970-01-01T00:02:26+00:00"
+  },
+  {
+   "first": "1970-01-01T00:02:28+00:00",
+   "last": "1970-01-01T00:02:52+00:00"
+  },
+  {
+   "first": "1970-01-01T00:02:54+00:00",
+   "last": "1970-01-01T00:03:18+00:00"
+  }
+ ],
+ "report": "a test fixture, not a study result",
+ "written": "2026-12-22"
+}

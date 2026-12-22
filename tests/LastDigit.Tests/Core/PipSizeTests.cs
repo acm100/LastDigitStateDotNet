@@ -49,4 +49,14 @@ public class PipSizeTests
     {
         Assert.Throws<ArgumentOutOfRangeException>(() => new PipSize(-1));
     }
+
+    [Theory]
+    [InlineData(2, "-0.09", -9)]
+    [InlineData(2, "0.01", 1)]
+    [InlineData(4, "0.0123", 123)]
+    [InlineData(0, "3", 3)]
+    public void A_change_in_the_quote_is_counted_in_pips(int decimals, string change, int pips)
+    {
+        Assert.Equal(pips, new PipSize(decimals).ToPips(decimal.Parse(change, System.Globalization.CultureInfo.InvariantCulture)));
+    }
 }

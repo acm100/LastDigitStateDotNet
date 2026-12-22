@@ -55,6 +55,12 @@ def to_pip_size(quote: Decimal, pip_size: int) -> Decimal:
     return quote.quantize(Decimal(1).scaleb(-pip_size), rounding=ROUND_HALF_UP)
 
 
+def pip_size_of(ticks: list[Tick]) -> int:
+    """The Pip Size of collected Ticks: the collector writes every quote with exactly its pip size's places
+    (to_pip_size), so the places of the most precise of the first quotes give it back."""
+    return max(-int(tick.quote.as_tuple().exponent) for tick in ticks[:1000])
+
+
 def last_digit(quote: Decimal, pip_size: int) -> int:
     """The Last Digit: the last digit of the quote written with the symbol's pip size (PipSize.LastDigitOf)."""
     return int(to_pip_size(quote, pip_size).scaleb(pip_size)) % 10

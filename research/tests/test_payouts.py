@@ -72,3 +72,16 @@ def test_without_an_export_every_Contract_not_traded_is_missing(tmp_path):
 
     assert table.payouts == {} and len(table.missing) == 76
     assert set(table.missing.values()) == {"not exported from the bar yet"}
+
+
+def test_a_contract_file_with_columns_missing_is_skipped_not_fatal(tmp_path):
+    trades, research = tmp_path / "trades", tmp_path / "research"
+    write(trades / "contracts-2026-11-01.csv", "bought_at,symbol,contract_type,digit,stake,payout,result",   # no duration
+          "2026-11-01T10:00:00+02:00,R_100,Differs,4,1.00,1.50,Won")
+    write(trades / "contracts-2026-11-02.csv", "symbol,contract_type,digit,duration,stake,payout,result",   # no bought_at
+          "R_100,Differs,4,1,1.00,1.50,Won")
+    an_export(research)
+
+    table = build_table(trades_folder=trades, root=research, symbol="R_100")
+
+    assert table.payouts[("Differs", 4, 1)] == (Decimal("1.09"), Source.EXPORT)

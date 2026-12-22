@@ -21,12 +21,12 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import NamedTuple
 
+from digitstudy.features import jump_averages, window_start
 from digitstudy.payouts import Contract
 
 DOUBLE = "Double"
 DROUGHT = "Digit Drought"
 OVER_UNDER = "Over/Under"
-WINDOW = 1000  # the bar's Tick Window
 NOT_A_DOUBLE = -1
 
 
@@ -84,35 +84,11 @@ def _are_least_frequent(counts: list[int], first: int, last: int) -> bool:
     return all(inside < counts[d] for d in range(10) if not first <= d <= last)
 
 
-def _round_away_from_zero(value: float) -> int:
-    return int(math.copysign(math.floor(abs(value) + 0.5), value))
-
-
 def jump_landings(digits: Sequence[int], window_start: int, newest: int, period: int) -> set[int]:
     """The digits a Digit Jump of the newest upward or downward average (at `period`) reaches from the newest Tick,
     the jumps taken within the Tick Window, as JumpVolatility.JumpLandings."""
-    up: list[int] = []
-    down: list[int] = []
-    for k in range(newest, window_start, -1):   # the jump onto Tick k, newest first
-        jump = digits[k] - digits[k - 1]
-        if jump >= 0 and len(up) < period:
-            up.append(jump)
-        if jump <= 0 and len(down) < period:
-            down.append(jump)
-        if len(up) == period and len(down) == period:
-            break
-    last = digits[newest]
-    landings = set()
-    for jumps in (up, down):
-        landing = last + (_round_away_from_zero(sum(jumps) / len(jumps)) if jumps else 0)
-        if 0 <= landing <= 9:
-            landings.add(landing)
-    return landings
-
-
-def _window_start(i: int) -> int:
-    """The oldest Tick in the Tick Window when Tick i is the newest."""
-    return max(0, i - WINDOW + 1)
+    return {landing for average in jump_averages(digits, window_start, newest, period)
+            if 0 <= (landing := digits[newest] + average) <= 9}
 
 
 def _double(setting: Setting, digits: Sequence[int], start: int) -> list[Wanted | None]:
@@ -121,7 +97,7 @@ def _double(setting: Setting, digits: Sequence[int], start: int) -> list[Wanted 
     # Each Double counted on its second Tick, by its digit.
     double_counts = _RollingCounts([d if k and d == digits[k - 1] else NOT_A_DOUBLE for k, d in enumerate(digits)])
     for i in range(start, len(digits)):
-        length = min(setting.timeline_length, i - _window_start(i))   # the Ticks before the newest
+        length = min(setting.timeline_length, i - window_start(i))   # the Ticks before the newest
         if length < setting.minimum_absence:
             continue
         first = i - length
@@ -137,7 +113,7 @@ def _newest_counts(setting: Setting, digits: Sequence[int], start: int):
     newest Timeline Length of them."""
     counts = _RollingCounts(digits)
     for i in range(start, len(digits)):
-        held = i - _window_start(i) + 1
+        held = i - window_start(i) + 1
         length = min(setting.timeline_length, held)
         yield i, held, counts.move_to(i - length + 1, i + 1)
 
@@ -148,7 +124,7 @@ def _drought(setting: Setting, digits: Sequence[int], start: int) -> list[Wanted
         if held < 2:
             continue
         digit = _least_frequent(counts)
-        if digit not in jump_landings(digits, _window_start(i), i, setting.average_period):
+        if digit not in jump_landings(digits, window_start(i), i, setting.average_period):
             wanted[i] = Wanted(setting.kind, digit)
     return wanted
 

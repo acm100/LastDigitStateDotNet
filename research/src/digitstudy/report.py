@@ -15,10 +15,12 @@ from pathlib import Path
 
 from digitstudy.backtest import (BAR_WAITING_SECONDS, RULES, SETTINGS, Setting, Wanted, decisions,
                                 purchases_by_period)
-from digitstudy.collector import DayStore, Summary, Tick, read_collected, utc_text
+from digitstudy.collector import DayStore, Summary, Tick, pip_size_of, read_collected, utc_text
 from digitstudy.gate import (CHANCE, MINIMUM_CONTRACTS, MINIMUM_EDGE, SIGNIFICANCE, GateResult, best_contract, gate,
                              judge_contracts)
 from digitstudy.payouts import DURATIONS, KINDS, Contract, PayoutTable, Source, read_table, table_path
+from digitstudy.ladder import NOT_PRICED, LadderStep, all_features, climb, default_models_folder, save_ladder
+from digitstudy.models import CHANCE_LOG_LOSS, Training
 from digitstudy.split import Split, outcomes, split, usual_spacing
 
 REPORTS = Path(__file__).resolve().parents[2] / "reports"
@@ -28,6 +30,7 @@ REPORTS = Path(__file__).resolve().parents[2] / "reports"
 class StudyData:
     """What every judgement in a run shares: the collected Ticks, their split and the payout table."""
     symbol: str
+    pip_size: int
     summary: Summary
     spacing: int
     parts: Split
@@ -52,7 +55,7 @@ class StudyData:
 
 def load_study(root: Path, symbol: str) -> StudyData:
     ticks, summary = read_collected(DayStore(root, symbol))
-    return StudyData(symbol, summary, usual_spacing(ticks), split(ticks), read_table(root, symbol))
+    return StudyData(symbol, pip_size_of(ticks), summary, usual_spacing(ticks), split(ticks), read_table(root, symbol))
 
 
 @dataclass(frozen=True)
@@ -66,6 +69,13 @@ class Judged:
     not_judged: str = ""                     # why not
     reference: GateResult | None = None      # the same, with a rule relaxed, for reference only
     reference_label: str = ""
+    log_losses: tuple[float, ...] = ()       # a model's test log-loss per period
+    lower_log_loss: bool | None = None       # a model's: lower than every simpler model's, in every test period
+
+    @property
+    def counts(self) -> bool:
+        """Passed the gate and, for a model of the ladder, had a lower test log-loss than the simpler models too."""
+        return self.result is not None and self.result.passed and self.lower_log_loss is not False
 
     @property
     def title(self) -> str:
@@ -78,7 +88,8 @@ def chance_baseline(data: StudyData) -> list[Judged]:
     for duration in DURATIONS:
         payouts = data.payouts(duration)
         if not payouts:
-            judged.append(Judged("Chance baseline", duration, "", "nothing", None, "no payouts for this Duration yet"))
+            judged.append(Judged("Chance baseline", duration, "", "nothing", None, NOT_PRICED,
+                                 log_losses=tuple(CHANCE_LOG_LOSS for _ in data.parts.tests)))
             continue
         settled = data.parts.outcomes_in_test_periods(duration, data.spacing)
         predictions = [[CHANCE] * len(period) for period in settled]
@@ -89,7 +100,8 @@ def chance_baseline(data: StudyData) -> list[Judged]:
             f"{best.contract}, the best expected profit ({best.expected_profit:+.2%} of the Stake)",
             gate(predictions=predictions, outcomes=settled, payouts=payouts, minimum_edge=MINIMUM_EDGE),
             reference=gate(predictions=predictions, outcomes=settled, payouts=payouts, minimum_edge=-math.inf),
-            reference_label="without the Minimum Edge, buying the best Contract on every Tick"))
+            reference_label="without the Minimum Edge, buying the best Contract on every Tick",
+            log_losses=tuple(CHANCE_LOG_LOSS for _ in settled)))
     return judged
 
 
@@ -204,8 +216,19 @@ def _result_rows(result: GateResult) -> list[str]:
     return rows
 
 
+def _log_loss_lines(judged: Judged) -> list[str]:
+    if not judged.log_losses:
+        return []
+    lines = [f"**Test log-loss** per period (lower is better; chance is {CHANCE_LOG_LOSS:.4f}): "
+             + ", ".join(f"{loss:.4f}" for loss in judged.log_losses) + "."]
+    if judged.lower_log_loss is not None:
+        lines.append("**Lower test log-loss than every simpler model, in every period:** "
+                     + ("yes." if judged.lower_log_loss else "no, so it can't count even if it passes the gate."))
+    return lines + [""]
+
+
 def _judged_lines(judged: Judged) -> list[str]:
-    lines = [f"### {judged.title}", "", f"Buys: {judged.buys}.", ""]
+    lines = [f"### {judged.title}", "", f"Buys: {judged.buys}.", "", *_log_loss_lines(judged)]
     if judged.result is None:
         return lines + [f"**Not judged:** {judged.not_judged}.", ""]
     lines += [f"**The gate:** {'passed' if judged.result.passed else 'failed'}.", "", *_result_rows(judged.result), ""]
@@ -216,7 +239,7 @@ def _judged_lines(judged: Judged) -> list[str]:
 
 def _verdict_lines(judged: list[Judged], table: PayoutTable) -> list[str]:
     tried = [j for j in judged if j.result is not None]
-    passed = [j for j in tried if j.result is not None and j.result.passed]
+    passed = [j for j in tried if j.counts]
     lines = ["## Verdict", ""]
     if passed:
         lines.append("**Verdict: passed the gate:** " + "; ".join(j.title for j in passed) + ". Check the payout "
@@ -239,13 +262,17 @@ def _verdict_lines(judged: list[Judged], table: PayoutTable) -> list[str]:
     return lines
 
 
-def _introduction(data: StudyData) -> str:
+def _introduction(data: StudyData, training: Training) -> str:
     shortest = min(period[-1].quote_time - period[0].quote_time for period in data.parts.tests)
     most = shortest // BAR_WAITING_SECONDS
     return (
         "Each model and **Strategy** below is judged on three test periods it never saw. The chance baseline gives "
         "every digit 10%: it is the yardstick every model must beat. For each test **Tick** it \"buys\" the "
-        "**Contract** with the best expected profit if that clears the **Minimum Edge**. The Double, Digit Drought and "
+        "**Contract** with the best expected profit if that clears the **Minimum Edge**. The model ladder (frequency "
+        "counts, a logistic model on the features, a GRU over the last 100 digits) is trained on the training Ticks "
+        f"only (a random sample of at most {training.most_rows:,} of them, {training.epochs} passes) and buys the "
+        "same way; a model counts only if it also has a lower test log-loss than every simpler model in every "
+        "period. The Double, Digit Drought and "
         "Over/Under **Strategies** are replayed with the bar's rules: its **Tick Window** of 1000 **Ticks**, one "
         f"**Contract** at a time and the **Waiting Time**, at its shortest ({BAR_WAITING_SECONDS // 60} minute). "
         f"Even so, a test period holds at most about {most:,} of their **Contracts**"
@@ -254,8 +281,8 @@ def _introduction(data: StudyData) -> str:
         + ". The reference without the **Waiting Time** judges each rule itself.")
 
 
-def render(data: StudyData, judged: list[Judged], *, title: str, today: date) -> str:
-    lines = [f"# {title}", "", f"Written {today.isoformat()} by `digitstudy report`. {_introduction(data)}", "",
+def render(data: StudyData, judged: list[Judged], *, title: str, today: date, training: Training = Training()) -> str:
+    lines = [f"# {title}", "", f"Written {today.isoformat()} by `digitstudy report`. {_introduction(data, training)}", "",
              *_data_lines(data), "", *_payout_lines(data), "",
              "## Results", "",
              f"The gate: in each of the three test periods at least {MINIMUM_CONTRACTS:,} simulated Contracts, a win "
@@ -266,11 +293,33 @@ def render(data: StudyData, judged: list[Judged], *, title: str, today: date) ->
     return "\n".join(lines + _verdict_lines(judged, data.table)) + "\n"
 
 
-def study_report(*, root: Path, symbol: str, reports: Path = REPORTS, today: date) -> Path:
-    """Runs the chance baseline and the backtests through the gate and writes the report; returns its path."""
+def model_ladder(data: StudyData, *, training: Training) -> list[LadderStep]:
+    """Trains and judges each model of the ladder for Durations 1 and 2."""
+    matrix = all_features(data.ticks, data.pip_size)
+    return [step for duration in DURATIONS
+            for step in climb(parts=data.parts, spacing=data.spacing, duration=duration,
+                              payouts=data.payouts(duration), matrix=matrix, training=training)]
+
+
+def ladder_judged(steps: list[LadderStep], symbol: str) -> list[Judged]:
+    return [Judged(step.model.title, step.duration, "",
+                   f"its best Contract by expected profit, if that clears the Minimum Edge "
+                   f"(saved as {symbol}-{step.stem}.onnx)",
+                   step.result, step.not_judged, log_losses=step.log_losses, lower_log_loss=step.lower_log_loss)
+            for step in steps]
+
+
+def study_report(*, root: Path, symbol: str, reports: Path = REPORTS, today: date, training: Training = Training(),
+                 models: Path | None = None) -> Path:
+    """Runs the chance baseline, the model ladder and the backtests through the gate, writes the report and saves the
+    models beside the bar's (each description names the report); returns the report's path."""
     data = load_study(root, symbol)
-    text = render(data, chance_baseline(data) + backtests(data), title=f"The digit study on {symbol}", today=today)
+    name = f"{today.isoformat()}-study-{symbol}.md"
+    steps = model_ladder(data, training=training)
+    text = render(data, chance_baseline(data) + ladder_judged(steps, symbol) + backtests(data),
+                  title=f"The digit study on {symbol}", today=today, training=training)
     reports.mkdir(parents=True, exist_ok=True)
-    path = reports / f"{today.isoformat()}-study-{symbol}.md"
+    path = reports / name
     path.write_text(text, encoding="utf-8")
+    save_ladder(models or default_models_folder(), steps, symbol=symbol, parts=data.parts, report=name, written=today)
     return path

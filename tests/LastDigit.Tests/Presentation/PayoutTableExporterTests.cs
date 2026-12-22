@@ -127,11 +127,8 @@ public sealed class PayoutTableExporterTests : IAsyncDisposable
         await TradeModeOn(Demo);
         var demo = _gateway.Latest!;
         var exporting = _exporter.ExportAsync("R_100", _folder, CancellationToken.None);
-        for (var second = 0; second < 5; second++)
-        {
-            await Task.Yield();
-            _time.Advance(TimeSpan.FromSeconds(1));
-        }
+        await Eventually.True(() => demo.Quoted.Count > 0, "the first price was asked on the Demo Account");
+        _time.Advance(TimeSpan.FromSeconds(1));
 
         _trade.Stop();
         await TradeModeOn(Real);
