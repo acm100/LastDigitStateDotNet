@@ -97,4 +97,19 @@ public sealed class CsvContractRecorderTests : IDisposable
         Assert.Equal(3, File.ReadAllLines(v2).Length);
         Assert.Equal(CsvContractRecorder.Header, File.ReadLines(v2).First());
     }
+
+    [Theory]
+    [InlineData(ContractType.Over, 2, ",Over,2,", "Over 2 · 1t")]
+    [InlineData(ContractType.Under, 7, ",Under,7,", "Under 7 · 1t")]
+    public void Over_and_Under_Contracts_are_recorded_with_their_barrier(ContractType type, int digit, string csv, string shown)
+    {
+        var record = Won(Noon) with { Type = type, Digit = digit };
+
+        _recorder.Record(record);
+
+        var lines = File.ReadAllLines(_recorder.FileFor(Noon));
+        Assert.Equal(CsvContractRecorder.Header, lines[0]);
+        Assert.Contains(csv, lines[1]);
+        Assert.Equal(shown, record.ContractText);
+    }
 }

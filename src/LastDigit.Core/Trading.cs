@@ -71,6 +71,10 @@ public enum ContractType
 {
     Differs,
     Matches,
+    /// <summary>Wins when the last digit is above the predicted digit (the barrier).</summary>
+    Over,
+    /// <summary>Wins when the last digit is below the predicted digit (the barrier).</summary>
+    Under,
 }
 
 /// <summary>A Contract to buy on the Active Account.</summary>

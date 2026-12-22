@@ -63,11 +63,22 @@ internal sealed partial class DerivTradeConnection : ITradeConnection
         _loop = Task.Run(() => RunAsync(transport, _stop.Token), CancellationToken.None);
     }
 
+    /// <summary>Deriv's name for each digit contract type; null for one it doesn't know (never guessed).</summary>
+    private static string? DerivContractType(ContractType type) => type switch
+    {
+        ContractType.Differs => "DIGITDIFF",
+        ContractType.Matches => "DIGITMATCH",
+        ContractType.Over => "DIGITOVER",
+        ContractType.Under => "DIGITUNDER",
+        _ => null,
+    };
+
     public async Task<ContractOutcome> BuyAsync(ContractOrder order, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(order);
         ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
-        var contractType = order.Type == ContractType.Differs ? "DIGITDIFF" : "DIGITMATCH";
+        if (DerivContractType(order.Type) is not { } contractType)
+            return Rejected(order, $"The contract type {order.Type} is not supported.");
 
         DerivMessage reply;
         try
