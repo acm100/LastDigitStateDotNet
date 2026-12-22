@@ -1,6 +1,6 @@
 # Last Digit Observation
 
-A desktop bar that watches a Deriv synthetic market and shows how often each last digit has appeared recently, to support Matches/Differs **Contracts**, and in **Trade Mode** can buy them by the **Strategy**. Observation needs no **Login**; only **Trade Mode** does.
+A desktop bar that watches a Deriv synthetic market and shows how often each last digit has appeared recently, to support digit **Contracts** (Matches/Differs, Over/Under), and in **Trade Mode** can buy them by a **Strategy**. Observation needs no **Login**; only **Trade Mode** does.
 
 ## Market data
 
@@ -105,7 +105,7 @@ The one **Account**, chosen when **Trade Mode** is switched on, that Trade Mode 
 _Avoid_: Current account, selected account
 
 **Contract**:
-One Matches or Differs bet bought on the **Active Account**: a **Stake** on whether the **Last Digit** of the **Tick** that ends its **Duration** equals (Matches) or differs from (Differs) a predicted digit. Deriv counts the **Duration** from the **Tick** after the purchase.
+One digit bet bought on the **Active Account**: a **Stake** on whether the **Last Digit** of the **Tick** that ends its **Duration** equals (Matches), differs from (Differs), is above (Over) or is below (Under) a predicted digit. Deriv counts the **Duration** from the **Tick** after the purchase.
 _Avoid_: Trade, bet, position, order
 
 **Stake**:
@@ -117,20 +117,24 @@ How many **Ticks** a **Contract** runs: 1 to 10.
 _Avoid_: Expiry, expiration time, length
 
 **Strategy**:
-A rule for buying **Contracts** automatically in **Trade Mode**, one at a time and on the **Least Frequent Digit**, of the chosen type (Matches or Differs), once the **Waiting Time** has passed. Only one **Strategy** runs at a time.
+A rule for buying **Contracts** automatically in **Trade Mode**, one at a time, once the **Waiting Time** has passed. Only one **Strategy** runs at a time.
 _Avoid_: Bot, auto-trader, algorithm, system
 
 **Double Strategy**:
-The **Strategy** in which the first live **Tick** whose **Last Digit** is the **Least Frequent Digit**, while that digit has at least one **Double** and has been absent for the **Minimum Absence**, triggers a **Contract** on that digit. The digit, the **Double** and the absence are judged on the **Timeline Length** of **Ticks** before the triggering one.
+The **Strategy** in which the first live **Tick** whose **Last Digit** is the **Least Frequent Digit**, while that digit has at least one **Double** and has been absent for the **Minimum Absence**, triggers a Matches or Differs **Contract** (the user's choice) on that digit. The digit, the **Double** and the absence are judged on the **Timeline Length** of **Ticks** before the triggering one.
 _Avoid_: First strategy, original strategy, pattern strategy
 
 **Digit Drought Strategy**:
-The **Strategy** in which every live **Tick** triggers a **Contract** on the **Least Frequent Digit** over the **Timeline Length**, unless that digit is a **Jump Landing**; then it waits for the next **Tick**.
+The **Strategy** in which every live **Tick** triggers a Matches or Differs **Contract** (the user's choice) on the **Least Frequent Digit** over the **Timeline Length**, unless that digit is a **Jump Landing**; then it waits for the next **Tick**.
 _Avoid_: Draught strategy, jump strategy, second strategy
 
 **Jump Landing**:
 A digit that a **Digit Jump** of exactly the **Jump Volatility**'s upward or downward average, at the **Strategy**'s **Average Period**, would reach from the newest **Last Digit**. There are at most two, and none past 0 or 9.
 _Avoid_: Target digit, landing spot, blocked digit
+
+**Over/Under Strategy**:
+The **Strategy** that buys Over 2 when 0, 1 and 2 are each less frequent than every other digit over the **Timeline Length**, and Under 7 when 7, 8 and 9 are; a tie with another digit buys nothing. It triggers on the first live **Tick** where either holds, whatever that **Tick**'s **Last Digit**.
+_Avoid_: Barrier strategy, high/low strategy
 
 **Base Stake**:
 The **Stake** the user sets for the **Strategy**. With **Win Compounding** the **Stake** grows from it; otherwise every **Contract** uses it.

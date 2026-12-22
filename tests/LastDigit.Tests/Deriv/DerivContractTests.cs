@@ -123,6 +123,35 @@ public sealed partial class DerivContractTests : IAsyncLifetime
     }
 
     [Theory]
+    [InlineData(ContractType.Over, 2, "DIGITOVER")]
+    [InlineData(ContractType.Under, 7, "DIGITUNDER")]
+    [InlineData(ContractType.Differs, 7, "DIGITDIFF")]
+    public async Task Each_contract_type_is_proposed_as_its_own_Deriv_type_with_the_digit_as_barrier(
+        ContractType type, int digit, string derivType)
+    {
+        var buying = _connection.BuyAsync(new ContractOrder("R_100", type, digit, 1, 1.00m), CancellationToken.None);
+
+        var proposal = await Sent("\"proposal\":1");
+        var request = Server.Sent.Single(m => m.Contains("\"proposal\":1", StringComparison.Ordinal));
+        Assert.Contains($"\"contract_type\":\"{derivType}\"", request);
+        Assert.Contains($"\"barrier\":\"{digit}\"", request);
+
+        Server.ServerSends(Proposal(proposal, payout: "1.36"));
+        Server.ServerSends(Bought(await Sent("\"buy\":")));
+        Server.ServerSends(Open(await Sent("\"proposal_open_contract\":1"), 555, "won", 1, "0.36", "1.36"));
+        Assert.Equal(ContractResult.Won, (await buying).Result);
+    }
+
+    [Fact]
+    public async Task An_unknown_contract_type_is_rejected_without_asking_Deriv()
+    {
+        var outcome = await _connection.BuyAsync(Differs7 with { Type = (ContractType)99 }, CancellationToken.None);
+
+        Assert.Equal(ContractResult.Rejected, outcome.Result);
+        Assert.DoesNotContain(Server.Sent, m => m.Contains("\"proposal\":1", StringComparison.Ordinal));
+    }
+
+    [Theory]
     [InlineData("proposal")]
     [InlineData("buy")]
     public async Task A_refusal_by_Deriv_is_a_rejected_outcome_and_the_connection_stays(string refusedStep)

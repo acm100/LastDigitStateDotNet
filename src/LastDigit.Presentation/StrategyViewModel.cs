@@ -109,6 +109,8 @@ public sealed partial class StrategyViewModel : ObservableObject, IDisposable
                 OnPropertyChanged(nameof(StrategyIndex));
                 OnPropertyChanged(nameof(IsDoubleStrategy));
                 OnPropertyChanged(nameof(IsDigitDroughtStrategy));
+                OnPropertyChanged(nameof(IsContractTypeChoosable));
+                OnPropertyChanged(nameof(StrategyHint));
                 return;
             }
             OnPropertyChanged();   // let a picker that moved snap back
@@ -130,6 +132,17 @@ public sealed partial class StrategyViewModel : ObservableObject, IDisposable
     public bool IsDoubleStrategy => Strategy == StrategyKind.Double;
 
     public bool IsDigitDroughtStrategy => Strategy == StrategyKind.DigitDrought;
+
+    /// <summary>One line on what the chosen Strategy buys, beside the combo box.</summary>
+    public string StrategyHint => Strategy switch
+    {
+        StrategyKind.DigitDrought => "buys the least frequent digit unless it is a Jump Landing",
+        StrategyKind.OverUnder => "buys Over 2 when 0–2 are the least frequent digits, Under 7 when 7–9 are",
+        _ => "buys the least frequent digit when a tick ends in it after a Double",
+    };
+
+    /// <summary>Whether the Differs/Matches toggle applies: not to the Over/Under Strategy, whose condition picks the type.</summary>
+    public bool IsContractTypeChoosable => Strategy != StrategyKind.OverUnder;
 
     /// <summary>The Digit Drought Strategy's Average Period for its Jump Landings: 3, 5, 10 or 20.</summary>
     [ObservableProperty]
@@ -240,7 +253,7 @@ public sealed partial class StrategyViewModel : ObservableObject, IDisposable
         _runSymbol = _bar.SelectedSymbol.Code;
         IsRunning = true;
         UpdateState();
-        Log.Started(_logger, StrategyNames.Of(Strategy), ContractTypeText, _baseStake, Duration, _waitingTime, _lossLimit, WinCompounding,
+        Log.Started(_logger, StrategyNames.Of(Strategy), IsContractTypeChoosable ? ContractTypeText : "Over 2 / Under 7", _baseStake, Duration, _waitingTime, _lossLimit, WinCompounding,
             Trade.ActiveAccount?.Id ?? "", _bar.SelectedSymbol.Code);
     }
 
@@ -341,11 +354,63 @@ public sealed partial class StrategyViewModel : ObservableObject, IDisposable
         if (Trade.HasOpenContract || !Trade.IsOn || _nextAllowedAt is { } at && _time.GetUtcNow() < at)
             return;
 
-        var digit = Strategy == StrategyKind.DigitDrought ? DigitDroughtDigit() : DoubleDigit();
-        if (digit is not { } d)
+        var prediction = Strategy switch
+        {
+            StrategyKind.OverUnder => OverUnderPrediction(),
+            StrategyKind.DigitDrought => DigitDroughtDigit() is { } d ? new Prediction(ChosenType, d) : null,
+            _ => DoubleDigit() is { } d ? new Prediction(ChosenType, d) : null,
+        };
+        if (prediction is null)
             return;
-        _ = BuyAsync(new ContractOrder(_bar.SelectedSymbol.Code, IsMatches ? ContractType.Matches : ContractType.Differs, d, Duration,
-            _nextStake));
+        _ = BuyAsync(new ContractOrder(_bar.SelectedSymbol.Code, prediction.Type, prediction.Digit, Duration, _nextStake));
+    }
+
+    /// <summary>What a Strategy wants to buy on this Tick: the contract type and the predicted digit.</summary>
+    private sealed record Prediction(ContractType Type, int Digit);
+
+    /// <summary>The Differs/Matches toggle's contract type, used by the Double and Digit Drought Strategies.</summary>
+    private ContractType ChosenType => IsMatches ? ContractType.Matches : ContractType.Differs;
+
+    /// <summary>
+    /// The Over/Under Strategy's Contract for the newest Tick, or null: Over 2 when 0, 1 and 2 are each less frequent
+    /// than every other digit over the newest Timeline Length Ticks, Under 7 when 7, 8 and 9 are. A tie fails.
+    /// </summary>
+    private Prediction? OverUnderPrediction()
+    {
+        var ticks = _bar.Timeline.Ticks;
+        var newest = Math.Min(_bar.SelectedTimelineLength, ticks.Count);
+        if (newest == 0)
+            return null;
+        var counts = DigitCounts(ticks, ticks.Count - newest, ticks.Count);
+        if (AreLeastFrequent(counts, 0, 2))
+            return new Prediction(ContractType.Over, 2);
+        if (AreLeastFrequent(counts, 7, 9))
+            return new Prediction(ContractType.Under, 7);
+        return null;
+    }
+
+    /// <summary>How many Ticks in [<paramref name="from"/>, <paramref name="to"/>) end in each digit 0–9.</summary>
+    private static int[] DigitCounts(IReadOnlyList<Tick> ticks, int from, int to)
+    {
+        var counts = new int[10];
+        for (var i = from; i < to; i++)
+            counts[ticks[i].LastDigit]++;
+        return counts;
+    }
+
+    /// <summary>Whether every digit from <paramref name="first"/> to <paramref name="last"/> is less frequent than every other digit.</summary>
+    private static bool AreLeastFrequent(int[] counts, int first, int last)
+    {
+        var mostInside = 0;
+        var leastOutside = int.MaxValue;
+        for (var d = 0; d < 10; d++)
+        {
+            if (d >= first && d <= last)
+                mostInside = Math.Max(mostInside, counts[d]);
+            else
+                leastOutside = Math.Min(leastOutside, counts[d]);
+        }
+        return mostInside < leastOutside;
     }
 
     /// <summary>
@@ -457,9 +522,7 @@ public sealed partial class StrategyViewModel : ObservableObject, IDisposable
     /// <summary>The digit with the fewest Ticks in [<paramref name="from"/>, <paramref name="to"/>); the smallest on a tie.</summary>
     private static int LeastFrequentDigit(IReadOnlyList<Tick> ticks, int from, int to)
     {
-        var counts = new int[10];
-        for (var i = from; i < to; i++)
-            counts[ticks[i].LastDigit]++;
+        var counts = DigitCounts(ticks, from, to);
         var least = 0;
         for (var d = 1; d < 10; d++)
         {

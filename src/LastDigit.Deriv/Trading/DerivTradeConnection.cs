@@ -67,7 +67,8 @@ internal sealed partial class DerivTradeConnection : ITradeConnection
     {
         ArgumentNullException.ThrowIfNull(order);
         ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
-        var contractType = order.Type == ContractType.Differs ? "DIGITDIFF" : "DIGITMATCH";
+        if (DerivRequests.ToDerivContractType(order.Type) is not { } contractType)
+            return Rejected(order, $"The contract type {order.Type} is not supported.");
 
         DerivMessage reply;
         try

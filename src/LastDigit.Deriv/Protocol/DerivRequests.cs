@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using LastDigit.Core;
 
 namespace LastDigit.Deriv.Protocol;
 
@@ -9,6 +10,16 @@ namespace LastDigit.Deriv.Protocol;
 /// </summary>
 public static class DerivRequests
 {
+    /// <summary>Deriv's contract_type for a digit <see cref="ContractType"/>; null for one it doesn't know (never guessed).</summary>
+    public static string? ToDerivContractType(ContractType type) => type switch
+    {
+        ContractType.Differs => "DIGITDIFF",
+        ContractType.Matches => "DIGITMATCH",
+        ContractType.Over => "DIGITOVER",
+        ContractType.Under => "DIGITUNDER",
+        _ => null,
+    };
+
     public static string ActiveSymbols(int reqId) => Write(w =>
     {
         w.WriteString("active_symbols", "brief");

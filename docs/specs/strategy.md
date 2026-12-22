@@ -127,6 +127,15 @@ A second **Strategy**, chosen in a combo box next to the existing one, now named
 - **Settings.** The **Average Period** (3/5/10/20, default 5) is shown only for this Strategy, and the **Minimum Absence** only for the Double Strategy. The Strategy and the Average Period are remembered with the other settings. Everything else is shared: stake, compounding, Duration, Waiting Time, Loss Limit, automatic stops, statistics and records.
 - **Records.** Each record names its Strategy ("Double" or "Digit Drought") in the window, the log and a new `strategy` CSV column. A day's file with the older header is left alone, and records continue in `contracts-YYYY-MM-DD-v2.csv`.
 
+## Addendum: the Over/Under Strategy
+
+A third **Strategy**, "Over/Under" in the combo box. It buys Over/Under **Contracts**, which the Differs/Matches choice doesn't cover, so that toggle is hidden while it is selected.
+
+- **Trigger.** On every live **Tick**, once the **Waiting Time** has passed and no Contract is open, it counts the digits over the newest **Timeline Length** **Ticks**. If 0, 1 and 2 are each less frequent than every one of 3–9, it buys **Over 2**, which wins when the final digit is 3–9. If 7, 8 and 9 are each less frequent than every one of 0–6, it buys **Under 7**, which wins on 0–6. A tie with any other digit buys nothing, so the two can't both hold. The Tick's own **Last Digit** doesn't matter.
+- **Deriv.** Over and Under are sent as DIGITOVER and DIGITUNDER, with 2 or 7 as the barrier. Every contract type is mapped explicitly; an unknown one is refused, never bought as another type.
+- **Shared.** The Strategy uses the same stake, compounding, Duration, Waiting Time, Loss Limit, stops, feed pause, statistics and records as the others. Records show "Over 2 · 1t" and, in the CSV, `Over,2` or `Under,7` under the strategy "Over/Under". The choice is remembered.
+- **Feed pause.** The bar now marks the feed live again before it announces a new Tick. Otherwise the first Tick after a quiet spell would be skipped by every Strategy.
+
 ## Further Notes
 
 - The Strategy spends real money when the Active Account is a Real Account. It should first be run on the Demo Account, and the window always shows which Account is in use.

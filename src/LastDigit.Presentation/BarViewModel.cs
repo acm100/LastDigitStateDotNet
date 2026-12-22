@@ -189,9 +189,9 @@ public sealed partial class BarViewModel : ObservableObject, IDisposable
         if (_window is null)
             return;
         _lastReceivedAt = received.ReceivedAt;
+        UpdateStatus();   // first: whoever reacts to the new Tick must already see the feed live again
         if (_window.Add(received.Tick) is TickAddResult.Appended or TickAddResult.Inserted)
             UpdateDigits();
-        UpdateStatus();
     });
 
     // ---- helpers ----------------------------------------------------------------------------
