@@ -10,11 +10,19 @@ namespace LastDigit.Linux.Docking;
 /// monitor and 1/20 of its height. On X11 additionally: placed at the top edge, typed as a dock
 /// (kept above, on all desktops) and reserving its strip via _NET_WM_STRUT(_PARTIAL). Wayland gives
 /// applications no way to place or reserve, so there it is a plain window positioned by the compositor.
+/// Detached, it is a normal decorated window the user can move; on X11 it reserves nothing until docked again.
 /// </summary>
 public sealed partial class LinuxScreenDock : IScreenDock
 {
     private readonly ILogger<LinuxScreenDock> _logger;
     private bool _configured;
+    private bool _detached;
+    private Gtk.Window? _gtkWindow;
+    private nint _display;
+    private nint _native;
+    private bool _x11;
+    private Monitor _monitor;
+    private int _heightPx;
 
     public LinuxScreenDock(ILogger<LinuxScreenDock> logger) => _logger = logger;
 
@@ -36,6 +44,12 @@ public sealed partial class LinuxScreenDock : IScreenDock
         var x11 = IsX11(display);
         var monitor = PrimaryMonitor(display, x11);
         var heightPx = BarGeometry.HeightFor(monitor.Height * monitor.Scale);
+        _gtkWindow = gtkWindow;
+        _display = display;
+        _x11 = x11;
+        _monitor = monitor;
+        _heightPx = heightPx;
+        _native = gtkWindow.Handle.DangerousGetHandle();
         var logicalHeight = Math.Max(1, heightPx / monitor.Scale);
 
         gtkWindow.SetDecorated(false);
@@ -55,7 +69,58 @@ public sealed partial class LinuxScreenDock : IScreenDock
             DockX11(display, native, monitor, heightPx);
         else
             gtkWindow.OnRealize += (_, _) => DockX11(display, native, monitor, heightPx);
-        gtkWindow.OnMap += (_, _) => MoveX11(display, native, monitor, heightPx); // WMs may place it on map
+        gtkWindow.OnMap += (_, _) =>
+        {
+            if (!_detached)
+                MoveX11(display, native, monitor, heightPx); // WMs may place it on map
+        };
+    }
+
+    public bool IsDocked => !_detached;
+
+    public void SetDocked(bool docked)
+    {
+        if (_gtkWindow is null || docked == IsDocked)
+            return;
+        _detached = !docked;
+        _gtkWindow.SetDecorated(!docked);
+        _gtkWindow.Resizable = !docked;
+        if (!_x11)
+            return;   // Wayland: the compositor places it either way
+
+        // Window managers read the window type when the window is mapped: unmap, retype, map again.
+        _gtkWindow.SetVisible(false);
+        if (docked)
+        {
+            DockX11(_display, _native, _monitor, _heightPx);
+        }
+        else
+        {
+            var xdisplay = gdk_x11_display_get_xdisplay(_display);
+            var xid = gdk_x11_surface_get_xid(gtk_native_get_surface(_native));
+            if (xid != 0)
+            {
+                SetAtoms(xdisplay, xid, "_NET_WM_WINDOW_TYPE", "_NET_WM_WINDOW_TYPE_NORMAL");
+                SetAtoms(xdisplay, xid, "_NET_WM_STATE", "_NET_WM_STATE_ABOVE");
+                nint[] none = new nint[12];
+                XChangeProperty(xdisplay, xid, XInternAtom(xdisplay, "_NET_WM_STRUT_PARTIAL", false), XA_CARDINAL, 32, PropModeReplace, none, none.Length);
+                XChangeProperty(xdisplay, xid, XInternAtom(xdisplay, "_NET_WM_STRUT", false), XA_CARDINAL, 32, PropModeReplace, none, 4);
+            }
+        }
+        _gtkWindow.SetVisible(true);
+        if (!docked)
+        {
+            var xdisplay = gdk_x11_display_get_xdisplay(_display);
+            var xid = gdk_x11_surface_get_xid(gtk_native_get_surface(_native));
+            if (xid != 0)
+            {
+                var width = _monitor.Width * _monitor.Scale * 4 / 5;
+                XMoveResizeWindow(xdisplay, xid, _monitor.X * _monitor.Scale + width / 8, _monitor.Y * _monitor.Scale + _heightPx * 3,
+                    (uint)width, (uint)_heightPx);
+                XFlush(xdisplay);
+            }
+        }
+        Log.DockChanged(_logger, docked);
     }
 
     /// <summary>Before the window is mapped: dock type, above + sticky state, and the reserved strip.</summary>
@@ -125,6 +190,9 @@ public sealed partial class LinuxScreenDock : IScreenDock
     {
         [LoggerMessage(Level = LogLevel.Information, Message = "Docked on X11: {X},{Y} {Width}x{Height} px, strip reserved")]
         public static partial void X11Docked(ILogger logger, int x, int y, int width, int height);
+
+        [LoggerMessage(Level = LogLevel.Information, Message = "Bar docked at the top: {Docked}")]
+        public static partial void DockChanged(ILogger logger, bool docked);
 
         [LoggerMessage(Level = LogLevel.Information, Message = "Wayland session: plain border-less window {Width}x{Height} (cannot position or reserve)")]
         public static partial void WaylandFallback(ILogger logger, int width, int height);

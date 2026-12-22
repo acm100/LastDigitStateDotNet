@@ -30,6 +30,8 @@
                 <MenuFlyoutItem Text="Show strategy" Clicked="OnShowStrategyClicked" />
                 <MenuFlyoutItem Text="Show log" Clicked="OnShowLogClicked" />
                 <MenuFlyoutSeparator />
+                <MenuFlyoutItem x:Name="DockMenuItem" Text="Detach from top" Clicked="OnToggleDockClicked" />
+                <MenuFlyoutSeparator />
                 <MenuFlyoutItem Text="Exit" Clicked="OnExitClicked" />
             </MenuFlyout>
         </FlyoutBase.ContextFlyout>

@@ -18,6 +18,7 @@ namespace LastDigit.Windows.Docking;
 /// maximised windows start below it. Borderless, no title bar, always on top (except while a full-screen
 /// app runs), hidden from the taskbar and Alt-Tab. The strip is released when the window closes; if the
 /// process is killed, Windows keeps it reserved until Explorer restarts (a limitation of the AppBar API).
+/// Detached, it is an ordinary window with a title bar (movable, resizable, still on top) and reserves nothing.
 /// </summary>
 public sealed partial class WindowsAppBarDock : IScreenDock
 {
@@ -30,7 +31,9 @@ public sealed partial class WindowsAppBarDock : IScreenDock
     private nint _hwnd;
     private AppWindow? _appWindow;
     private OverlappedPresenter? _presenter;
-    private bool _registered;
+    private bool _registered;    // the strip is reserved: docked
+    private bool _subclassed;
+    private bool _detached;      // detached by the user: frame and title bar allowed
 
     public WindowsAppBarDock(ILogger<WindowsAppBarDock> logger)
     {
@@ -86,13 +89,62 @@ public sealed partial class WindowsAppBarDock : IScreenDock
 
         // The subclass handles the AppBar callbacks and keeps the window frame off (WM_NCCALCSIZE/WM_STYLECHANGING).
         SetWindowSubclass(_hwnd, _subclassProc, SubclassId, 0);
-        RemoveFrame(_hwnd);
+        _subclassed = true;
+        ReserveStrip();
+    }
 
+    public bool IsDocked => !_detached;
+
+    public void SetDocked(bool docked)
+    {
+        if (_appWindow is null || _presenter is null || docked == IsDocked)
+            return;
+        if (docked)
+        {
+            _detached = false;
+            _presenter.SetBorderAndTitleBar(hasBorder: false, hasTitleBar: false);
+            _presenter.IsResizable = false;
+            _appWindow.IsShownInSwitchers = false;
+            ReserveStrip();
+            return;
+        }
+
+        // Give the strip back first, so maximised windows can use it, then become a normal window a little lower.
+        ReleaseStrip();
+        _detached = true;
+        _presenter.SetBorderAndTitleBar(hasBorder: true, hasTitleBar: true);
+        _presenter.IsResizable = true;
+        _appWindow.IsShownInSwitchers = true;   // findable with Alt-Tab while it floats
+        RestoreFrame(_hwnd);
+
+        var monitor = PrimaryMonitorBounds();
+        var screenWidth = monitor.Right - monitor.Left;
+        var height = BarGeometry.HeightFor(monitor.Bottom - monitor.Top);
+        var width = screenWidth * 4 / 5;
+        _appWindow.Move(new PointInt32(monitor.Left + (screenWidth - width) / 2, monitor.Top + height * 3));
+        _appWindow.ResizeClient(new SizeInt32(width, height));
+        Log.Detached(_logger);
+    }
+
+    /// <summary>Strips the frame, registers the AppBar and moves the window into its strip.</summary>
+    private void ReserveStrip()
+    {
+        RemoveFrame(_hwnd);
         var data = NewData();
         SHAppBarMessage(ABM_NEW, ref data);
         _registered = true;
         Position();
         Log.Docked(_logger);
+    }
+
+    private void ReleaseStrip()
+    {
+        if (!_registered)
+            return;
+        _registered = false;
+        var data = NewData();
+        SHAppBarMessage(ABM_REMOVE, ref data);
+        Log.Undocked(_logger);
     }
 
     /// <summary>Reserves the top strip of the primary monitor and moves the window into it.</summary>
@@ -118,13 +170,11 @@ public sealed partial class WindowsAppBarDock : IScreenDock
 
     private void Undock()
     {
-        if (!_registered)
+        ReleaseStrip();
+        if (!_subclassed)
             return;
-        _registered = false;
-        var data = NewData();
-        SHAppBarMessage(ABM_REMOVE, ref data);
+        _subclassed = false;
         RemoveWindowSubclass(_hwnd, _subclassProc, SubclassId);
-        Log.Undocked(_logger);
     }
 
     private nint WindowProc(nint hWnd, uint msg, nint wParam, nint lParam, nuint idSubclass, nuint refData)
@@ -145,9 +195,9 @@ public sealed partial class WindowsAppBarDock : IScreenDock
 
         switch (msg)
         {
-            case WM_NCCALCSIZE when wParam != 0:
+            case WM_NCCALCSIZE when wParam != 0 && !_detached:
                 return 0; // the whole window is client area: no frame is drawn, whatever the styles say
-            case WM_STYLECHANGING:
+            case WM_STYLECHANGING when !_detached:
                 unsafe
                 {
                     StripFrameStyles((int)wParam, ref *(STYLESTRUCT*)lParam);
@@ -247,6 +297,9 @@ public sealed partial class WindowsAppBarDock : IScreenDock
 
         [LoggerMessage(Level = LogLevel.Information, Message = "AppBar strip released")]
         public static partial void Undocked(ILogger logger);
+
+        [LoggerMessage(Level = LogLevel.Information, Message = "Bar detached into a movable window")]
+        public static partial void Detached(ILogger logger);
 
         [LoggerMessage(Level = LogLevel.Debug, Message = "MAUI title row hidden")]
         public static partial void TitleBarRemoved(ILogger logger);

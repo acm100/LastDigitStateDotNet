@@ -85,8 +85,10 @@ internal static partial class AppBarNative
 
     public const uint DWMWA_WINDOW_CORNER_PREFERENCE = 33;
     public const uint DWMWA_BORDER_COLOR = 34;
+    public const uint DWMWCP_DEFAULT = 0;
     public const uint DWMWCP_DONOTROUND = 1;
     public const uint DWMWA_COLOR_NONE = 0xFFFFFFFE;
+    public const uint DWMWA_COLOR_DEFAULT = 0xFFFFFFFF;
 
     [DllImport("dwmapi.dll")]
     public static extern int DwmSetWindowAttribute(nint hWnd, uint attribute, ref uint value, uint size);
@@ -149,6 +151,16 @@ internal static partial class AppBarNative
         DwmSetWindowAttribute(hWnd, DWMWA_WINDOW_CORNER_PREFERENCE, ref corners, sizeof(uint));
         var border = DWMWA_COLOR_NONE;
         DwmSetWindowAttribute(hWnd, DWMWA_BORDER_COLOR, ref border, sizeof(uint));
+    }
+
+    /// <summary>Gives a detached bar back Windows 11's usual corners and border; its presenter adds the frame.</summary>
+    public static void RestoreFrame(nint hWnd)
+    {
+        var corners = DWMWCP_DEFAULT;
+        DwmSetWindowAttribute(hWnd, DWMWA_WINDOW_CORNER_PREFERENCE, ref corners, sizeof(uint));
+        var border = DWMWA_COLOR_DEFAULT;
+        DwmSetWindowAttribute(hWnd, DWMWA_BORDER_COLOR, ref border, sizeof(uint));
+        SetWindowPos(hWnd, 0, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
     }
 
     public static RECT PrimaryMonitorBounds()
