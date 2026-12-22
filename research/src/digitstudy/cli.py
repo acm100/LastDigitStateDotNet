@@ -1,4 +1,4 @@
-"""Command line: `uv run digitstudy collect --symbol R_100 --days 30`, `uv run digitstudy payouts`."""
+"""Command line: `uv run digitstudy collect --symbol R_100 --days 30`, `uv run digitstudy payouts`, `uv run digitstudy report`."""
 
 from __future__ import annotations
 
@@ -12,6 +12,7 @@ from typing import Any
 from digitstudy.collector import PAGE_SIZE, DerivError, Summary, collect, default_root
 from digitstudy.deriv import PUBLIC_ENDPOINT, PublicConnection
 from digitstudy.payouts import Source, build_table, default_trades_folder, table_path
+from digitstudy.report import REPORTS, chance_baseline_report
 
 MAX_ATTEMPTS = 10
 
@@ -54,10 +55,19 @@ def main() -> None:
     pricing.add_argument("--symbol", default="R_100")
     pricing.add_argument("--root", type=Path, default=default_root(), help="the research data folder")
     pricing.add_argument("--trades", type=Path, default=default_trades_folder(), help="the bar's contract CSVs")
+    reporting = commands.add_parser("report", help="run the chance baseline through the gate and write the report")
+    reporting.add_argument("--symbol", default="R_100")
+    reporting.add_argument("--root", type=Path, default=default_root(), help="the research data folder")
+    reporting.add_argument("--reports", type=Path, default=REPORTS, help="where the report goes (committed)")
     arguments = parser.parse_args()
 
     if arguments.command == "payouts":
         report_payouts(arguments.symbol, arguments.root, arguments.trades)
+        return
+    if arguments.command == "report":
+        path = chance_baseline_report(root=arguments.root, symbol=arguments.symbol, reports=arguments.reports,
+                                      today=datetime.now(timezone.utc).date())
+        print(f"Report: {path}")
         return
 
     summary = asyncio.run(collect_with_retries(
