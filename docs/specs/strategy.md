@@ -112,7 +112,7 @@ A **Strategy** window, opened from the bar, that buys **Contracts** automaticall
 - More than one Contract open at a time, or more than one Symbol traded at once.
 - Selling a Contract before it settles.
 - Martingale or any Stake increase after a loss.
-- Backtesting the Strategy on the Day History.
+- Backtesting the Strategy on the Day History (the Backtest window replays the collected days instead; see its addendum).
 - Keeping the Strategy Run's statistics between app runs (beyond the CSV), and charts of results.
 - Starting the Strategy automatically when the app or Trade Mode starts.
 - The browser Login with an OAuth app registration; the Strategy works with any Login, including a pasted Personal Access Token.
@@ -144,6 +144,17 @@ A fourth **Strategy**, "Model" in the combo box, specified in docs/specs/model-s
 - **Choices.** The Differs/Matches toggle is hidden. A Model picker lists the models for the Volatility index and **Duration**, and the Duration choices shrink to those the models cover. The model and the **Minimum Edge** (default 1%, from 0% to 50%) are remembered.
 - **Demo lock.** A model that the study doesn't trust can't start on a Real **Account**. If it failed the gate, the message is "Demo only: this model has not beaten the Break-even Rate". If it passed the gate but a simpler model's test log-loss was as low, the message is "Demo only: a simpler model did as well as this one".
 - **Shared.** Everything else is shared with the other Strategies. Records name the strategy "Model", and each buy logs the chosen outcome's probability and the expected profit.
+
+## Addendum: the Backtest window
+
+A **Backtest** window, opened from a bar button (↺) and the right-click menu, replays any of the four **Strategies** over the **Ticks** the digit study collected (`digitstudy collect`, in the research folder beside the logs). It lifts "Backtesting the Strategy" from Out of Scope, on the collected days rather than the Day History.
+
+- **Rules.** The Double, Digit Drought and Over/Under trigger rules live in `StrategyRules` (Core), which both the live Strategy and the Backtest call; the Model Strategy's choice is `ContractChoices.Best` as before. Each **Tick** is judged on its own 1000-**Tick** Window, never a later **Tick**.
+- **Replay** (`Backtester`, as research/src/digitstudy/backtest.py): one **Contract** at a time, bought on a **Tick** and settled on the **Last Digit** of the **Tick** ending its **Duration**; the **Waiting Time** counts from that **Tick**'s **Quote Time** and may be 0 to judge the rule alone. A **Contract** a gap falls within (an interval longer than the median spacing) holds the next one back but isn't counted. Nothing is bought before 1000 **Ticks** fill the window; the day before the From day, when collected, fills it. On the collected R_100 **Ticks** it gives the digit study's own counts.
+- **Settings.** The days (From/To, UTC), the **Strategy**, Differs/Matches, **Duration**, **Timeline Length**, **Minimum Absence**, **Average Period**, model and **Minimum Edge**, **Waiting Time**, **Base Stake**, **Win Compounding** and **Loss Limit**. The window starts from the Strategy window's remembered settings and the bar's **Timeline Length**, and remembers none of its own.
+- **Runs.** Run replays the chosen **Strategy**; Run all replays Double and Digit Drought (with the chosen contract type), Over/Under and every model of the index at the **Duration**. Each run is a row: **Contracts**, wins, win rate, the average **Break-even Rate** of the priced **Contracts**, the edge in percentage points, the one-sided binomial p-value (as the study's gate), net profit and the largest drawdown, with notes (unpriced, left out, a **Loss Limit** stop, a failure). Selecting a row shows its days. Save CSV writes its **Contracts** to `backtests/` in the research folder.
+- **Prices.** From the study's payout table (`payouts-{symbol}.csv`). A **Contract** without a price counts in the win rate, not in the profit or the **Break-even Rate**; the window says how many are priced and how to price the rest.
+- **Threads.** Loading and replaying run off the UI thread, with progress and Cancel; closing the window cancels a run and frees the models after it.
 
 ## Further Notes
 

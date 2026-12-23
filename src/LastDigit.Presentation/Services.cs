@@ -67,4 +67,7 @@ public interface IAppWindows
     void ShowLogin();
 
     void ShowStrategy();
+
+    /// <summary>The Backtest: the Strategies replayed over the digit study's collected Ticks.</summary>
+    void ShowBacktest();
 }

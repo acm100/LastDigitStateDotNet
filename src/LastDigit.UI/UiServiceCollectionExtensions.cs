@@ -52,6 +52,11 @@ public static class UiServiceCollectionExtensions
         services.AddSingleton<IPayoutTableSource>(_ => new CsvPayoutTableSource(PayoutTableExporter.DefaultFolder()));
         services.AddTransient<StrategyViewModel>();
         services.AddTransient<StrategyPage>();
+
+        // The Backtest replays the Strategies over the Ticks the digit study collected, in its research folder.
+        services.AddSingleton<ICollectedTicks>(_ => new CsvCollectedTicks(PayoutTableExporter.DefaultFolder()));
+        services.AddTransient<BacktestViewModel>();             // one per open window; disposed when it closes
+        services.AddTransient<BacktestPage>();
         return services;
     }
 }

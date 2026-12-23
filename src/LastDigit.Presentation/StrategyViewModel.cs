@@ -535,39 +535,9 @@ public sealed partial class StrategyViewModel : ObservableObject, IDisposable
     private Prediction? OverUnderPrediction()
     {
         var ticks = _bar.Timeline.Ticks;
-        var newest = Math.Min(_bar.SelectedTimelineLength, ticks.Count);
-        if (newest == 0)
-            return null;
-        var counts = DigitCounts(ticks, ticks.Count - newest, ticks.Count);
-        if (AreLeastFrequent(counts, 0, 2))
-            return new Prediction(ContractType.Over, 2);
-        if (AreLeastFrequent(counts, 7, 9))
-            return new Prediction(ContractType.Under, 7);
-        return null;
-    }
-
-    /// <summary>How many Ticks in [<paramref name="from"/>, <paramref name="to"/>) end in each digit 0–9.</summary>
-    private static int[] DigitCounts(IReadOnlyList<Tick> ticks, int from, int to)
-    {
-        var counts = new int[10];
-        for (var i = from; i < to; i++)
-            counts[ticks[i].LastDigit]++;
-        return counts;
-    }
-
-    /// <summary>Whether every digit from <paramref name="first"/> to <paramref name="last"/> is less frequent than every other digit.</summary>
-    private static bool AreLeastFrequent(int[] counts, int first, int last)
-    {
-        var mostInside = 0;
-        var leastOutside = int.MaxValue;
-        for (var d = 0; d < 10; d++)
-        {
-            if (d >= first && d <= last)
-                mostInside = Math.Max(mostInside, counts[d]);
-            else
-                leastOutside = Math.Min(leastOutside, counts[d]);
-        }
-        return mostInside < leastOutside;
+        return StrategyRules.OverUnder(ticks, 0, ticks.Count - 1, _bar.SelectedTimelineLength) is { } pick
+            ? new Prediction(pick.Type, pick.Digit)
+            : null;
     }
 
     /// <summary>
@@ -577,27 +547,14 @@ public sealed partial class StrategyViewModel : ObservableObject, IDisposable
     private int? DoubleDigit()
     {
         var ticks = _bar.Timeline.Ticks;
-        var before = ticks.Count - 1;
-        var span = Math.Min(_bar.SelectedTimelineLength, before);
-        if (span < MinimumAbsence)
-            return null;
-        var digit = LeastFrequentDigit(ticks, before - span, before);
-        return ticks[^1].LastDigit == digit
-               && HasDouble(ticks, before - span, before, digit)
-               && IsAbsent(ticks, before - MinimumAbsence, before, digit)
-            ? digit
-            : null;
+        return ticks.Count == 0 ? null : StrategyRules.DoubleDigit(ticks, 0, ticks.Count - 1, _bar.SelectedTimelineLength, MinimumAbsence);
     }
 
     /// <summary>The Digit Drought Strategy's digit after the newest Tick, or null when it is a Jump Landing.</summary>
     private int? DigitDroughtDigit()
     {
         var ticks = _bar.Timeline.Ticks;
-        if (ticks.Count < 2)
-            return null;
-        var span = Math.Min(_bar.SelectedTimelineLength, ticks.Count);
-        var digit = LeastFrequentDigit(ticks, ticks.Count - span, ticks.Count);
-        return JumpVolatility.JumpLandings(ticks, AveragePeriod).Contains(digit) ? null : digit;
+        return StrategyRules.DigitDroughtDigit(ticks, 0, ticks.Count - 1, _bar.SelectedTimelineLength, AveragePeriod);
     }
 
     // ---- buying ---------------------------------------------------------------------------------
@@ -674,41 +631,6 @@ public sealed partial class StrategyViewModel : ObservableObject, IDisposable
         else if (_lossLimit is { } limit && NetProfit <= -limit)
             StopRun($"The Loss Limit of {limit.ToString("0.00", CultureInfo.InvariantCulture)} was reached (net {NetProfitText}).");
         UpdateState();
-    }
-
-    /// <summary>The digit with the fewest Ticks in [<paramref name="from"/>, <paramref name="to"/>); the smallest on a tie.</summary>
-    private static int LeastFrequentDigit(IReadOnlyList<Tick> ticks, int from, int to)
-    {
-        var counts = DigitCounts(ticks, from, to);
-        var least = 0;
-        for (var d = 1; d < 10; d++)
-        {
-            if (counts[d] < counts[least])
-                least = d;
-        }
-        return least;
-    }
-
-    /// <summary>Whether two consecutive Ticks in [<paramref name="from"/>, <paramref name="to"/>) both end in <paramref name="digit"/>.</summary>
-    private static bool HasDouble(IReadOnlyList<Tick> ticks, int from, int to, int digit)
-    {
-        for (var i = from + 1; i < to; i++)
-        {
-            if (ticks[i].LastDigit == digit && ticks[i - 1].LastDigit == digit)
-                return true;
-        }
-        return false;
-    }
-
-    /// <summary>Whether no Tick in [<paramref name="from"/>, <paramref name="to"/>) ends in <paramref name="digit"/>.</summary>
-    private static bool IsAbsent(IReadOnlyList<Tick> ticks, int from, int to, int digit)
-    {
-        for (var i = from; i < to; i++)
-        {
-            if (ticks[i].LastDigit == digit)
-                return false;
-        }
-        return true;
     }
 
     // ---- helpers ----------------------------------------------------------------------------

@@ -78,6 +78,8 @@ public partial class BarPage : ContentPage
 
     private void OnShowStrategyClicked(object? sender, EventArgs e) => _viewModel.ShowStrategyCommand.Execute(null);
 
+    private void OnShowBacktestClicked(object? sender, EventArgs e) => _viewModel.ShowBacktestCommand.Execute(null);
+
     private void OnToggleTradeModeClicked(object? sender, EventArgs e) => _trade.ToggleCommand.Execute(null);
 
     private void OnShowLogClicked(object? sender, EventArgs e) => _viewModel.ShowLogCommand.Execute(null);

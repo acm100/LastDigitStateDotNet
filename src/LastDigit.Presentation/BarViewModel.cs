@@ -119,6 +119,10 @@ public sealed partial class BarViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private void ShowStrategy() => _windows.ShowStrategy();
 
+    /// <summary>The Backtest window.</summary>
+    [RelayCommand]
+    private void ShowBacktest() => _windows.ShowBacktest();
+
     [RelayCommand]
     private void SelectDigit(int digit)
     {

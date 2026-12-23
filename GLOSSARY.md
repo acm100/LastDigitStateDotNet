@@ -164,6 +164,10 @@ _Avoid_: Margin, threshold, confidence
 The share of **Contracts** of one type that must win for their wins to pay for their losses: for a payout P per 1.00 of **Stake**, 1/P (about 92% for Differs, which pays about 1.09).
 _Avoid_: Target win rate, threshold, edge
 
+**Backtest**:
+A **Strategy** replayed, with its own rules and the user's settings, over **Ticks** the digit study collected, in a separate view: one **Contract** at a time, the **Waiting Time** counted from the **Tick** that settled the previous one, each **Contract** priced from the payout table. Nothing is bought and no **Login** is needed. A **Contract** a gap in the **Ticks** falls within is left out.
+_Avoid_: Simulation, paper trading, replay
+
 **Strategy Run**:
 The **Strategy** from Start until it is stopped, by the user or by itself; its **Contracts** are tracked as wins and losses.
 _Avoid_: Session, campaign, batch
