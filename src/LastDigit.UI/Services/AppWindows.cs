@@ -5,7 +5,8 @@ using LastDigit.UI.Views;
 namespace LastDigit.UI.Services;
 
 /// <summary>
-/// The bar's extra windows: the log, Digit Timelines, Frequency History, Jump Volatility, the login window and the Strategy. Normal windows (title bar, movable, resizable),
+/// The bar's extra windows: the log, Digit Timelines, Frequency History, Jump Volatility, the login window, the Strategy
+/// and the Backtest. Normal windows (title bar, movable, resizable),
 /// at most one of each; showing an open one brings it forward. Size and place are not remembered.
 /// </summary>
 public sealed class AppWindows : IAppWindows
@@ -20,6 +21,7 @@ public sealed class AppWindows : IAppWindows
     private Window? _jumpVolatility;
     private Window? _login;
     private Window? _strategy;
+    private Window? _backtest;
 
     public AppWindows(IServiceProvider services) => _services = services;
 
@@ -102,10 +104,19 @@ public sealed class AppWindows : IAppWindows
         return window;
     });
 
+    /// <summary>The Backtest; closing its window cancels a run (its view model is disposed).</summary>
+    public void ShowBacktest() => Show(() => _backtest, w => _backtest = w, () =>
+    {
+        var page = _services.GetRequiredService<BacktestPage>();
+        var window = new Window(page) { Title = "Last Digit — Backtest", Width = 1180, Height = 860 };
+        window.Destroying += (_, _) => page.ViewModel.Dispose();
+        return window;
+    });
+
     /// <summary>Closes every extra window; used when the bar itself closes.</summary>
     public void CloseAll()
     {
-        foreach (var window in new[] { _log, _digitTimelines, _frequencyHistory, _jumpVolatility, _login, _strategy })
+        foreach (var window in new[] { _log, _digitTimelines, _frequencyHistory, _jumpVolatility, _login, _strategy, _backtest })
         {
             if (window is not null)
                 Application.Current?.CloseWindow(window);

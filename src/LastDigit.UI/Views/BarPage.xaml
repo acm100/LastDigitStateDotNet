@@ -28,6 +28,7 @@
                 <MenuFlyoutItem Text="Show jump volatility" Clicked="OnShowJumpVolatilityClicked" />
                 <MenuFlyoutItem Text="Start or stop trade mode" Clicked="OnToggleTradeModeClicked" />
                 <MenuFlyoutItem Text="Show strategy" Clicked="OnShowStrategyClicked" />
+                <MenuFlyoutItem Text="Show backtest" Clicked="OnShowBacktestClicked" />
                 <MenuFlyoutItem Text="Show log" Clicked="OnShowLogClicked" />
                 <MenuFlyoutItem x:Name="ExportPayoutsMenuItem" Text="Export payout table (Demo)" IsEnabled="False"
                                 Clicked="OnExportPayoutTableClicked" />
@@ -148,6 +149,19 @@
                         BackgroundColor="{x:Static ui:Palette.CellBackground}"
                         Clicked="OnShowStrategyClicked"
                         ToolTipProperties.Text="Strategy: automatic Matches/Differs contracts" />
+                <Button Text="↺"
+                        FontSize="15"
+                        Padding="0"
+                        WidthRequest="32"
+                        HeightRequest="30"
+                        MinimumWidthRequest="32"
+                        MinimumHeightRequest="30"
+                        CornerRadius="4"
+                        VerticalOptions="Center"
+                        TextColor="{x:Static ui:Palette.Foreground}"
+                        BackgroundColor="{x:Static ui:Palette.CellBackground}"
+                        Clicked="OnShowBacktestClicked"
+                        ToolTipProperties.Text="Backtest: replay the strategies over the collected ticks" />
                 <Border IsVisible="{Binding IsOn}"
                         Padding="8,0"
                         HeightRequest="30"

@@ -70,10 +70,9 @@ public static class ModelFeatures
         }
         values.AddRange(since);
 
-        var window = ticks.Skip(first).Take(held).ToList();
         foreach (var period in AveragePeriods)
         {
-            var point = JumpVolatility.Compute(window, period)[^1];
+            var point = JumpVolatility.Newest(ticks, first, newest, period);
             values.Add(point?.Up ?? 0);
             values.Add(point?.Down ?? 0);
         }

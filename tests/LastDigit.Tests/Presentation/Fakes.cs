@@ -93,6 +93,10 @@ internal sealed class FakeAppWindows : IAppWindows
     public int StrategyShown { get; private set; }
 
     public void ShowStrategy() => StrategyShown++;
+
+    public int BacktestShown { get; private set; }
+
+    public void ShowBacktest() => BacktestShown++;
 }
 
 internal sealed class FakeClipboard : IClipboardService

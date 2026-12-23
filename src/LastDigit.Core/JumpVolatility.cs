@@ -48,11 +48,52 @@ public static class JumpVolatility
     /// </summary>
     public static int[] JumpLandings(IReadOnlyList<Tick> ticks, int period)
     {
-        var points = Compute(ticks, period);
-        if (points.Length == 0 || points[^1] is not { } newest)
+        ArgumentNullException.ThrowIfNull(ticks);
+        return ticks.Count == 0 ? [] : JumpLandings(ticks, 0, ticks.Count - 1, period);
+    }
+
+    /// <summary>
+    /// <see cref="JumpLandings(IReadOnlyList{Tick}, int)"/> for the Ticks from <paramref name="first"/> to
+    /// <paramref name="newest"/> only, without copying them.
+    /// </summary>
+    public static int[] JumpLandings(IReadOnlyList<Tick> ticks, int first, int newest, int period)
+    {
+        if (Newest(ticks, first, newest, period) is not { } point)
             return [];
-        var last = ticks[^1].LastDigit;
-        return [.. new[] { last + newest.Down, last + newest.Up }.Where(d => d is >= 0 and <= 9).Distinct()];
+        var last = ticks[newest].LastDigit;
+        return [.. new[] { last + point.Down, last + point.Up }.Where(d => d is >= 0 and <= 9).Distinct()];
+    }
+
+    /// <summary>
+    /// The last point <see cref="Compute"/> gives for the Ticks from <paramref name="first"/> to <paramref name="newest"/>,
+    /// found by walking back from the newest jump until <paramref name="period"/> jumps of each direction are seen:
+    /// the same value, without computing the others. Null when the range holds fewer than 2 Ticks.
+    /// </summary>
+    public static JumpVolatilityPoint? Newest(IReadOnlyList<Tick> ticks, int first, int newest, int period)
+    {
+        ArgumentNullException.ThrowIfNull(ticks);
+        ArgumentOutOfRangeException.ThrowIfLessThan(period, 1);
+        if (newest - first < 1)
+            return null;
+        int ups = 0, upSum = 0, downs = 0, downSum = 0;
+        for (var k = newest; k > first && (ups < period || downs < period); k--)
+        {
+            var jump = ticks[k].LastDigit - ticks[k - 1].LastDigit;
+            if (jump >= 0 && ups < period)
+            {
+                ups++;
+                upSum += jump;
+            }
+            if (jump <= 0 && downs < period)
+            {
+                downs++;
+                downSum += jump;
+            }
+        }
+        return new JumpVolatilityPoint(
+            ticks[newest].LastDigit - ticks[newest - 1].LastDigit,
+            ups == 0 ? 0 : Round((double)upSum / ups),
+            downs == 0 ? 0 : Round((double)downSum / downs));
     }
 
     /// <summary>Rounds to the nearest integer; halves go away from zero (2.5 → 3, −2.5 → −3).</summary>
