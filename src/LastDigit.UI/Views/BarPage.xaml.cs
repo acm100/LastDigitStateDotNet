@@ -27,6 +27,7 @@ public partial class BarPage : ContentPage
         _exportPayoutsText = ExportPayoutsMenuItem.Text;   // "Export payout table (Demo)", as BarPage.xaml names it
         BindingContext = viewModel;
         TradeArea.BindingContext = trade;
+        PayoutExportStatus.BindingContext = payouts;
         _payouts.PropertyChanged += (_, _) => Dispatcher.Dispatch(ShowPayoutExportState);
         Loaded += OnLoaded;
     }
@@ -44,10 +45,8 @@ public partial class BarPage : ContentPage
     {
         try
         {
-            var path = await _payouts.ExportAsync(_viewModel.SelectedSymbol.Code, PayoutTableExporter.DefaultFolder(),
-                CancellationToken.None);
-            if (path is null)
-                _logger.LogWarning("The payout table can only be exported in Trade Mode on a Demo Account");
+            await _payouts.ExportAsync(_viewModel.SelectedSymbol.Code, PayoutTableExporter.DefaultFolder(),
+                CancellationToken.None);   // it logs and shows its own progress and result
         }
         catch (Exception ex)
         {

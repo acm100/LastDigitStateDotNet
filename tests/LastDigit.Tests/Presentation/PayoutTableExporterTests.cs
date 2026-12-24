@@ -143,6 +143,7 @@ public sealed class PayoutTableExporterTests : IAsyncDisposable
         Assert.InRange(demo.Quoted.Count, 1, 6);
         Assert.False(Directory.Exists(_folder));
         Assert.False(_exporter.IsExporting);
+        Assert.Equal("Payout export stopped: Trade Mode left the Demo Account", _exporter.StatusText);
     }
 
     [Fact]
@@ -155,6 +156,53 @@ public sealed class PayoutTableExporterTests : IAsyncDisposable
         Assert.DoesNotContain(Token, File.ReadAllText(path!), StringComparison.Ordinal);
         Assert.NotEmpty(_log.Lines);
         Assert.DoesNotContain(_log.Lines, line => line.Contains(Token, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task The_bar_sees_the_progress_then_the_result_which_clears_after_a_while()
+    {
+        await TradeModeOn(Demo);
+        var shown = new List<string>();
+        _exporter.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(PayoutTableExporter.StatusText))
+                shown.Add(_exporter.StatusText);
+        };
+
+        await Export();
+
+        Assert.Equal("Payouts 1 of 76", shown[0]);
+        Assert.Contains("Payouts 76 of 76", shown);
+        Assert.Equal("Payout table saved: 76 prices", _exporter.StatusText);
+        Assert.Contains(_log.Lines, line => line.StartsWith("Payout table: pricing 76 Contracts on R_100", StringComparison.Ordinal));
+
+        _time.Advance(PayoutTableExporter.ResultShown);
+        await Eventually.True(() => _exporter.StatusText.Length == 0, "the result cleared");
+    }
+
+    [Fact]
+    public async Task Refused_prices_are_counted_in_the_result()
+    {
+        await TradeModeOn(Demo);
+        _gateway.Latest!.Prices = o => o is { Type: ContractType.Matches, Duration: 2 }
+            ? new PriceQuote(null, null, "Trading is suspended, try later.")
+            : new PriceQuote(1.00m, 9.50m, null);
+
+        await Export();
+
+        Assert.Equal("Payout table saved: 66 prices, 10 refused (see log)", _exporter.StatusText);
+        Assert.Contains(_log.Lines, line => line.EndsWith("Deriv refused 10", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_click_when_not_allowed_says_why_instead_of_doing_nothing()
+    {
+        await TradeModeOn(Real);
+
+        Assert.Null(await Export());
+
+        Assert.Equal("Payout export needs Trade Mode on a Demo Account", _exporter.StatusText);
+        Assert.Contains(_log.Lines, line => line.Contains("only be exported in Trade Mode on a Demo Account", StringComparison.Ordinal));
     }
 
     /// <summary>Keeps every message the exporter logs, as written.</summary>

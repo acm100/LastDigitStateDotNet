@@ -42,12 +42,15 @@ def default_models_folder() -> Path:
 
 
 def all_features(ticks: Sequence[Tick], pip_size: int) -> torch.Tensor:
-    """Every Tick's features, as int16 (they are small whole numbers), computed in chunks."""
+    """
+    Every Tick's features, as int32 (whole numbers; price changes in pips pass int16 on R_75 and 1HZ50V), computed in
+    chunks.
+    """
     parts = [feature_matrix(ticks, pip_size, start, min(start + CHUNK, len(ticks)))
              for start in range(0, len(ticks), CHUNK)]
     matrix = torch.cat(parts)
-    assert matrix.abs().max() < 2 ** 15, "a feature too large for int16"
-    return matrix.to(torch.int16)
+    assert matrix.abs().max() < 2 ** 24, "a feature too large to be exact as float32"
+    return matrix.to(torch.int32)
 
 
 def judge_predictions(predictions: Sequence[torch.Tensor], outcomes_by_period: Sequence[Sequence[int | None]],

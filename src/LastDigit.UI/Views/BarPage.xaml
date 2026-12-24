@@ -181,6 +181,14 @@
                     <Label Text="{Binding Badge}" FontSize="12" FontAttributes="Bold" VerticalOptions="Center"
                            TextColor="{x:Static ui:Palette.Foreground}" />
                 </Border>
+                <!-- The payout table export's progress, then its result for a few seconds; its own BindingContext -->
+                <Label x:Name="PayoutExportStatus"
+                       x:DataType="vm:PayoutTableExporter"
+                       Text="{Binding StatusText}"
+                       FontSize="12"
+                       VerticalOptions="Center"
+                       TextColor="{x:Static ui:Palette.Foreground}"
+                       ToolTipProperties.Text="Export payout table (Demo) · details in the log" />
             </HorizontalStackLayout>
 
             <!-- Digit Frequencies 0–9; tap to select -->
