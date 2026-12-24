@@ -32,6 +32,8 @@
                 <MenuFlyoutItem Text="Show log" Clicked="OnShowLogClicked" />
                 <MenuFlyoutItem x:Name="ExportPayoutsMenuItem" Text="Export payout table (Demo)" IsEnabled="False"
                                 Clicked="OnExportPayoutTableClicked" />
+                <MenuFlyoutItem x:Name="ExportAllPayoutsMenuItem" Text="Export payout tables, all indices (Demo)" IsEnabled="False"
+                                Clicked="OnExportAllPayoutTablesClicked" />
                 <MenuFlyoutSeparator />
                 <MenuFlyoutItem x:Name="DockMenuItem" Text="Detach from top" Clicked="OnToggleDockClicked" />
                 <MenuFlyoutSeparator />

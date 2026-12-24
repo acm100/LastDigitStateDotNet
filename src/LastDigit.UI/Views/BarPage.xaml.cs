@@ -36,9 +36,24 @@ public partial class BarPage : ContentPage
     private void ShowPayoutExportState()
     {
         ExportPayoutsMenuItem.IsEnabled = _payouts.CanExport;
+        ExportAllPayoutsMenuItem.IsEnabled = _payouts.CanExport;
         ExportPayoutsMenuItem.Text = _payouts.IsExporting
             ? $"Exporting payout table… {_payouts.ProgressText}"
             : _exportPayoutsText;
+    }
+
+    /// <summary>Exports every Volatility index's payout table in one go (about 76 seconds each).</summary>
+    private async void OnExportAllPayoutTablesClicked(object? sender, EventArgs e)
+    {
+        try
+        {
+            await _payouts.ExportAllAsync(PayoutTableExporter.VolatilityIndices(_viewModel.Symbols), PayoutTableExporter.DefaultFolder(),
+                CancellationToken.None);   // it logs and shows its own progress and result
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Exporting the payout tables failed");
+        }
     }
 
     private async void OnExportPayoutTableClicked(object? sender, EventArgs e)

@@ -205,6 +205,79 @@ public sealed class PayoutTableExporterTests : IAsyncDisposable
         Assert.Contains(_log.Lines, line => line.Contains("only be exported in Trade Mode on a Demo Account", StringComparison.Ordinal));
     }
 
+    [Fact]
+    public async Task Export_all_writes_every_indexs_table_in_one_go()
+    {
+        await TradeModeOn(Demo);
+
+        var exporting = _exporter.ExportAllAsync(["R_10", "1HZ10V"], _folder, CancellationToken.None);
+        var progress = new List<string>();
+        _exporter.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(PayoutTableExporter.StatusText))
+                progress.Add(_exporter.StatusText);
+        };
+        await Drive(exporting);
+        var written = await exporting;
+
+        Assert.Equal([Path.Combine(_folder, "payouts-export-R_10.csv"), Path.Combine(_folder, "payouts-export-1HZ10V.csv")], written);
+        Assert.All(written, path => Assert.Equal(77, File.ReadAllLines(path).Length));
+        Assert.Equal(152, _gateway.Latest!.Quoted.Count);
+        Assert.Contains(_gateway.Latest.Quoted, o => o.SymbolCode == "1HZ10V");
+        Assert.Contains("Payouts 1HZ10V (2 of 2) 76 of 76", progress);
+        Assert.Equal("Payout tables saved: 2 indices", _exporter.StatusText);
+        Assert.Empty(_gateway.Latest.Orders);   // nothing bought
+    }
+
+    [Fact]
+    public async Task Export_all_stops_writing_no_more_when_Trade_Mode_leaves_the_Demo_Account()
+    {
+        await TradeModeOn(Demo);
+        var demo = _gateway.Latest!;
+        var exporting = _exporter.ExportAllAsync(["R_10", "R_25"], _folder, CancellationToken.None);
+        var deadline = DateTime.UtcNow.AddSeconds(30);
+        while (demo.Quoted.Count < 80 && DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(1);
+            _time.Advance(TimeSpan.FromSeconds(1));
+        }
+
+        _trade.Stop();
+        await Drive(exporting);
+
+        Assert.Equal([Path.Combine(_folder, "payouts-export-R_10.csv")], await exporting);
+        Assert.False(File.Exists(Path.Combine(_folder, "payouts-export-R_25.csv")));
+        Assert.False(_exporter.IsExporting);
+    }
+
+    /// <summary>
+    /// Ticks the fake clock until <paramref name="task"/> ends, giving real file writes time between ticks: a fixed
+    /// number of turns can run out while a write between two indices is still going (at most 30 s of real time).
+    /// </summary>
+    private async Task Drive(Task task)
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(30);
+        while (!task.IsCompleted && DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(1);
+            _time.Advance(TimeSpan.FromSeconds(1));
+        }
+        Assert.True(task.IsCompleted, "the export did not finish");
+    }
+
+    [Fact]
+    public void Only_the_Volatility_indices_are_exported_not_the_Range_Break_ones()
+    {
+        Symbol[] listed =
+        [
+            new("R_10", "Volatility 10 Index", new PipSize(3)),
+            new("1HZ10V", "Volatility 10 (1s) Index", new PipSize(2)),
+            new("RB100", "Range Break 100 Index", new PipSize(1)),
+        ];
+
+        Assert.Equal(["R_10", "1HZ10V"], PayoutTableExporter.VolatilityIndices(listed));
+    }
+
     /// <summary>Keeps every message the exporter logs, as written.</summary>
     private sealed class WrittenLog : ILogger<PayoutTableExporter>
     {

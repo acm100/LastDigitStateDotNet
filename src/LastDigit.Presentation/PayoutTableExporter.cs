@@ -63,6 +63,69 @@ public sealed partial class PayoutTableExporter : ObservableObject, IDisposable
     public partial string StatusText { get; private set; } = "";
 
     /// <summary>
+    /// The Volatility indices among <paramref name="symbols"/>, whose digit Contracts the export prices: the Range Break
+    /// indices Deriv lists beside them offer none.
+    /// </summary>
+    public static IReadOnlyList<string> VolatilityIndices(IEnumerable<Symbol> symbols) =>
+        [.. symbols.Where(s => s.DisplayName.StartsWith("Volatility", StringComparison.Ordinal)).Select(s => s.Code).Distinct()];
+
+    /// <summary>
+    /// Exports the payout table of every index of <paramref name="symbolCodes"/> in turn, as <see cref="ExportAsync"/>
+    /// does for one (about 76 seconds each). Returns the files written; it stops, writing no more, as soon as Trade Mode
+    /// leaves the Demo Account.
+    /// </summary>
+    public async Task<IReadOnlyList<string>> ExportAllAsync(IReadOnlyList<string> symbolCodes, string folder, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(symbolCodes);
+        if (!CanExport || symbolCodes.Count == 0)
+        {
+            if (!IsExporting)
+            {
+                Log.NotAllowed(_logger);
+                ShowResult("Payout export needs Trade Mode on a Demo Account");
+            }
+            return [];
+        }
+        IsExporting = true;
+        var written = new List<string>();
+        try
+        {
+            Log.StartedAll(_logger, symbolCodes.Count, string.Join(", ", symbolCodes));
+            var refused = 0;
+            for (var s = 0; s < symbolCodes.Count; s++)
+            {
+                if (s > 0)
+                    await Task.Delay(Spacing, _time, cancellationToken);
+                var (path, refusals) = await PriceAllAsync(symbolCodes[s], folder, $"{symbolCodes[s]} ({s + 1} of {symbolCodes.Count}) ", cancellationToken);
+                if (path is null)
+                    return written;
+                written.Add(path);
+                refused += refusals;
+            }
+            Log.ExportedAll(_logger, written.Count, folder, refused);
+            ShowResult(refused == 0
+                ? $"Payout tables saved: {written.Count} indices"
+                : $"Payout tables saved: {written.Count} indices, {refused} prices refused (see log)");
+            return written;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            ShowResult($"Payout export failed after {written.Count} indices (see log)");
+            throw;
+        }
+        catch (OperationCanceledException)
+        {
+            ShowResult("Payout export cancelled");
+            throw;
+        }
+        finally
+        {
+            IsExporting = false;
+            ProgressText = "";
+        }
+    }
+
+    /// <summary>
     /// Prices every Contract of <see cref="Contracts"/> on <paramref name="symbolCode"/> and writes them to
     /// <c>payouts-export-{symbol}.csv</c> in <paramref name="folder"/>. Returns its path, or null when not allowed. It
     /// stops, writing nothing, as soon as Trade Mode leaves the Demo Account, so no price is ever asked on a Real one.
@@ -82,31 +145,9 @@ public sealed partial class PayoutTableExporter : ObservableObject, IDisposable
         try
         {
             Log.Started(_logger, Contracts.Count, symbolCode);
-            var refused = 0;
-            var rows = new StringBuilder(Header).Append('\n');
-            for (var i = 0; i < Contracts.Count; i++)
-            {
-                if (i > 0)
-                    await Task.Delay(Spacing, _time, cancellationToken);
-                if (!_trade.IsOnDemo)
-                {
-                    Log.Stopped(_logger);
-                    ShowResult("Payout export stopped: Trade Mode left the Demo Account");
-                    return null;
-                }
-                ProgressText = $"{i + 1} of {Contracts.Count}";
-                StatusText = $"Payouts {ProgressText}";
-                var (type, digit, duration) = Contracts[i];
-                var quote = await _trade.QuoteAsync(new ContractOrder(symbolCode, type, digit, duration, Stake), cancellationToken);
-                if (quote.Payout is null)
-                    refused++;
-                rows.Append(Row(type, digit, duration, quote)).Append('\n');
-            }
-
-            Directory.CreateDirectory(folder);
-            var path = Path.Combine(folder, $"payouts-export-{symbolCode}.csv");
-            await File.WriteAllTextAsync(path, rows.ToString(), new UTF8Encoding(false), cancellationToken);
-            Log.Exported(_logger, Contracts.Count, path, refused);
+            var (path, refused) = await PriceAllAsync(symbolCode, folder, "", cancellationToken);
+            if (path is null)
+                return null;
             ShowResult(refused == 0
                 ? $"Payout table saved: {Contracts.Count} prices"
                 : $"Payout table saved: {Contracts.Count - refused} prices, {refused} refused (see log)");
@@ -144,6 +185,41 @@ public sealed partial class PayoutTableExporter : ObservableObject, IDisposable
             StatusText = "";
     }
 
+    /// <summary>
+    /// Prices every Contract on <paramref name="symbolCode"/>, one a second, and writes the export file. Returns its path
+    /// and how many prices Deriv refused; a null path when Trade Mode left the Demo Account (nothing is written).
+    /// </summary>
+    private async Task<(string? Path, int Refused)> PriceAllAsync(string symbolCode, string folder, string progressPrefix,
+        CancellationToken cancellationToken)
+    {
+        var refused = 0;
+        var rows = new StringBuilder(Header).Append('\n');
+        for (var i = 0; i < Contracts.Count; i++)
+        {
+            if (i > 0)
+                await Task.Delay(Spacing, _time, cancellationToken);
+            if (!_trade.IsOnDemo)
+            {
+                Log.Stopped(_logger);
+                ShowResult("Payout export stopped: Trade Mode left the Demo Account");
+                return (null, refused);
+            }
+            ProgressText = $"{progressPrefix}{i + 1} of {Contracts.Count}";
+            StatusText = $"Payouts {ProgressText}";
+            var (type, digit, duration) = Contracts[i];
+            var quote = await _trade.QuoteAsync(new ContractOrder(symbolCode, type, digit, duration, Stake), cancellationToken);
+            if (quote.Payout is null)
+                refused++;
+            rows.Append(Row(type, digit, duration, quote)).Append('\n');
+        }
+
+        Directory.CreateDirectory(folder);
+        var path = Path.Combine(folder, $"payouts-export-{symbolCode}.csv");
+        await File.WriteAllTextAsync(path, rows.ToString(), new UTF8Encoding(false), cancellationToken);
+        Log.Exported(_logger, Contracts.Count, path, refused);
+        return (path, refused);
+    }
+
     public void Dispose() => _trade.PropertyChanged -= OnTradeChanged;
 
     private void OnTradeChanged(object? sender, PropertyChangedEventArgs e)
@@ -168,6 +244,12 @@ public sealed partial class PayoutTableExporter : ObservableObject, IDisposable
 
         [LoggerMessage(Level = LogLevel.Information, Message = "Payout table: {Count} prices written to {Path}; Deriv refused {Refused}")]
         public static partial void Exported(ILogger logger, int count, string path, int refused);
+
+        [LoggerMessage(Level = LogLevel.Information, Message = "Payout tables: pricing {Count} indices, one price a second: {Symbols}")]
+        public static partial void StartedAll(ILogger logger, int count, string symbols);
+
+        [LoggerMessage(Level = LogLevel.Information, Message = "Payout tables: {Count} indices written to {Folder}; Deriv refused {Refused} prices")]
+        public static partial void ExportedAll(ILogger logger, int count, string folder, int refused);
 
         [LoggerMessage(Level = LogLevel.Warning, Message = "Payout table: can only be exported in Trade Mode on a Demo Account")]
         public static partial void NotAllowed(ILogger logger);
