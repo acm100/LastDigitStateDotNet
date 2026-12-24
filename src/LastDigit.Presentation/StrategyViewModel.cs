@@ -26,6 +26,9 @@ public enum WaitingUnit
 /// <item>Model (docs/specs/model-strategy.md): any Tick buys the priced Contract that the chosen model of the digit
 /// study gives the best expected profit, if that is at least the Minimum Edge of the Stake. Only on a Demo Account
 /// unless the model is trusted.</item>
+/// <item>Low Frequency: at most one Differs Contract per 8-hour Trading Block, from the block's random moment on, on the
+/// Least Frequent Digit over its own Timeline Length when its Digit Frequency is at or below the Frequency Threshold.
+/// The blocks replace the Waiting Time.</item>
 /// </list>
 /// Double and Digit Drought buy a Contract of the chosen type (Differs or Matches). While the feed is not live it pauses (buys nothing) and
 /// goes on when ticks return. It stops on Stop, when Trade Mode goes off, the Symbol changes, the feed stays not live for
@@ -72,6 +75,12 @@ public sealed partial class StrategyViewModel : ObservableObject, IDisposable
     private ITimer? _notLiveTimer;            // running while paused: stops the run when the grace runs out
     private decimal _minimumEdge;              // the Minimum Edge, as a share of the Stake
     private IDigitModel? _runModel;            // the Model Strategy's model for this Strategy Run
+    private readonly Random _random;           // draws the Low Frequency Strategy's random moments
+    private readonly FrequencyThresholdTable _thresholds = new();
+    private TradingBlocks? _blocks;            // the Low Frequency Strategy's blocks for this Strategy Run
+    private int _runTimelineLength;            // and its Timeline Length and Frequency Threshold
+    private decimal _runThreshold;
+    private DateTimeOffset? _loggedMoment;
 
     public StrategyViewModel(
         BarViewModel bar,
@@ -83,7 +92,8 @@ public sealed partial class StrategyViewModel : ObservableObject, IDisposable
         TimeProvider time,
         ILogger<StrategyViewModel> logger,
         IDigitModelSource models,
-        IPayoutTableSource payoutTables)
+        IPayoutTableSource payoutTables,
+        Random? random = null)
     {
         _bar = bar;
         Trade = trade;
@@ -95,6 +105,7 @@ public sealed partial class StrategyViewModel : ObservableObject, IDisposable
         _logger = logger;
         _payoutTables = payoutTables;
         _models = models.Load();
+        _random = random ?? new Random();
         RestoreSettings();
         _bar.Timeline.Changed += OnTimelineChanged;
         _bar.PropertyChanged += OnBarChanged;
@@ -138,6 +149,8 @@ public sealed partial class StrategyViewModel : ObservableObject, IDisposable
                 OnPropertyChanged(nameof(IsContractTypeChoosable));
                 OnPropertyChanged(nameof(StrategyHint));
                 OnPropertyChanged(nameof(IsModelStrategy));
+                OnPropertyChanged(nameof(IsLowFrequencyStrategy));
+                OnPropertyChanged(nameof(IsWaitingTimeUsed));
                 OnDurationsChanged();
                 return;
             }
@@ -163,12 +176,18 @@ public sealed partial class StrategyViewModel : ObservableObject, IDisposable
 
     public bool IsModelStrategy => Strategy == StrategyKind.Model;
 
+    public bool IsLowFrequencyStrategy => Strategy == StrategyKind.LowFrequency;
+
+    /// <summary>Whether the Waiting Time applies: not to the Low Frequency Strategy, whose Trading Blocks replace it.</summary>
+    public bool IsWaitingTimeUsed => !IsLowFrequencyStrategy;
+
     /// <summary>One line on what the chosen Strategy buys, beside the combo box.</summary>
     public string StrategyHint => Strategy switch
     {
         StrategyKind.DigitDrought => "buys the least frequent digit unless it is a Jump Landing",
         StrategyKind.OverUnder => "buys Over 2 when 0–2 are the least frequent digits, Under 7 when 7–9 are",
         StrategyKind.Model => "buys the Contract its model gives the best expected profit, if it clears the Minimum Edge",
+        StrategyKind.LowFrequency => "buys Differs on the least frequent digit, at most once per 8-hour UTC block, from a random moment on",
         _ => "buys the least frequent digit when a tick ends in it after a Double",
     };
 
@@ -248,6 +267,27 @@ public sealed partial class StrategyViewModel : ObservableObject, IDisposable
     {
         _payoutsSymbol = _bar.SelectedSymbol.Code;
         _payouts = _payoutTables.Load(_payoutsSymbol);
+    }
+
+    // ---- the Low Frequency Strategy's Timeline Length and Frequency Threshold -----------------------
+
+    public IReadOnlyList<int> TimelineLengths => _bar.TimelineLengths;
+
+    /// <summary>The Low Frequency Strategy's own Timeline Length, not the bar's.</summary>
+    [ObservableProperty]
+    public partial int LowFrequencyTimelineLength { get; set; } = 1000;
+
+    /// <summary>The Frequency Threshold, in percent, for <see cref="LowFrequencyTimelineLength"/>; each length keeps its own.</summary>
+    [ObservableProperty]
+    public partial string FrequencyThreshold { get; set; } = "7.5";
+
+    partial void OnLowFrequencyTimelineLengthChanged(int value) => FrequencyThreshold = _thresholds.Text(value);
+
+    partial void OnFrequencyThresholdChanged(string value)
+    {
+        if (FrequencyThresholdTable.TryParse(value, out var percent))
+            _thresholds[LowFrequencyTimelineLength] = percent;
+        Validate();
     }
 
     /// <summary>The Digit Drought Strategy's Average Period for its Jump Landings: 3, 5, 10 or 20.</summary>
@@ -352,6 +392,10 @@ public sealed partial class StrategyViewModel : ObservableObject, IDisposable
             return;
         SaveSettings();
         _runModel = IsModelStrategy ? ChosenModel : null;
+        _blocks = IsLowFrequencyStrategy ? new TradingBlocks(_random, _time.GetUtcNow()) : null;
+        _runTimelineLength = LowFrequencyTimelineLength;
+        _runThreshold = _thresholds[LowFrequencyTimelineLength];
+        _loggedMoment = null;
         Wins = Losses = Rejections = Unknowns = 0;
         NetProfit = 0;
         WinRateText = "—";
@@ -365,10 +409,11 @@ public sealed partial class StrategyViewModel : ObservableObject, IDisposable
         var buys = Strategy switch
         {
             StrategyKind.OverUnder => "Over 2 / Under 7",
+            StrategyKind.LowFrequency => $"Differs, Timeline Length {_runTimelineLength}, Frequency Threshold {_thresholds.Text(_runTimelineLength)}%, one per 8-hour block",
             StrategyKind.Model => $"{_runModel!.Description.Title} ({_runModel.Description.Kind}, the gate {_runModel.Description.Gate.Text}), Minimum Edge {_minimumEdge:P1}",
             _ => ContractTypeText,
         };
-        Log.Started(_logger, StrategyNames.Of(Strategy), buys, _baseStake, Duration, _waitingTime, _lossLimit, WinCompounding,
+        Log.Started(_logger, StrategyNames.Of(Strategy), buys, _baseStake, Duration, WaitAfterContract, _lossLimit, WinCompounding,
             Trade.ActiveAccount?.Id ?? "", _bar.SelectedSymbol.Code);
     }
 
@@ -482,6 +527,7 @@ public sealed partial class StrategyViewModel : ObservableObject, IDisposable
         {
             StrategyKind.OverUnder => OverUnderPrediction(),
             StrategyKind.Model => ModelPrediction(),
+            StrategyKind.LowFrequency => LowFrequencyPrediction(),
             StrategyKind.DigitDrought => DigitDroughtDigit() is { } d ? new Prediction(ChosenType, d) : null,
             _ => DoubleDigit() is { } d ? new Prediction(ChosenType, d) : null,
         };
@@ -522,6 +568,39 @@ public sealed partial class StrategyViewModel : ObservableObject, IDisposable
             (best.ExpectedProfit >= 0 ? "+" : "−") + Percent(Math.Abs(best.ExpectedProfit)));
         return new Prediction(best.Contract.Type, best.Contract.Digit);
     }
+
+    /// <summary>
+    /// The Low Frequency Strategy's Contract for the newest Tick, or null: none before the block's random moment or once
+    /// the block is used; then Differs on the Least Frequent Digit if its Digit Frequency is at or below the threshold.
+    /// Buying uses up the block, also when Deriv rejects the buy.
+    /// </summary>
+    private Prediction? LowFrequencyPrediction()
+    {
+        if (_blocks is not { } blocks)
+            return null;
+        var now = _time.GetUtcNow();
+        LogMoment(blocks, now);
+        if (!blocks.MayBuy(now))
+            return null;
+        var ticks = _bar.Timeline.Ticks;
+        if (StrategyRules.LowFrequencyDigit(ticks, 0, ticks.Count - 1, _runTimelineLength, _runThreshold) is not { } digit)
+            return null;
+        blocks.Use(now);
+        return new Prediction(ContractType.Differs, digit);
+    }
+
+    /// <summary>Logs each Trading Block's random moment once, when first seen.</summary>
+    private void LogMoment(TradingBlocks blocks, DateTimeOffset now)
+    {
+        var moment = blocks.MomentOf(now);
+        if (_loggedMoment == moment)
+            return;
+        _loggedMoment = moment;
+        Log.BlockMoment(_logger, TradingBlocks.BlockStart(now).UtcDateTime, moment.UtcDateTime);
+    }
+
+    /// <summary>The wait after each Contract: none for the Low Frequency Strategy, whose blocks space its Contracts.</summary>
+    private TimeSpan WaitAfterContract => IsLowFrequencyStrategy ? TimeSpan.Zero : _waitingTime;
 
     private static string Percent(double share) => (share * 100).ToString("0.0", CultureInfo.InvariantCulture) + "%";
 
@@ -624,7 +703,7 @@ public sealed partial class StrategyViewModel : ObservableObject, IDisposable
             : _baseStake;
         var now = _time.GetUtcNow();
         var from = outcome.SettledAt is { } settledAt && settledAt <= now && settledAt > now - TimeSpan.FromMinutes(1) ? settledAt : now;
-        _nextAllowedAt = from + _waitingTime;
+        _nextAllowedAt = from + WaitAfterContract;
 
         if (outcome.Result == ContractResult.Unknown)
             StopRun($"A Contract's result is unknown: {outcome.Reason}");
@@ -707,6 +786,15 @@ public sealed partial class StrategyViewModel : ObservableObject, IDisposable
             return;
         }
         var now = _time.GetUtcNow();
+        if (_blocks is { } blocks)
+        {
+            StateText = blocks.IsUsed(now)
+                ? $"Done for this block · the next starts at {(TradingBlocks.BlockStart(now) + TradingBlocks.Length).ToLocalTime():HH:mm}"
+                : now < blocks.MomentOf(now)
+                    ? $"Waiting for this block's random moment, {blocks.MomentOf(now).ToLocalTime():HH:mm:ss}"
+                    : $"Watching for a digit at or below {_thresholds.Text(_runTimelineLength)}%";
+            return;
+        }
         StateText = _nextAllowedAt is { } at && now < at
             ? $"Waiting until {at.ToLocalTime():HH:mm:ss}"
             : IsModelStrategy ? "Watching for an edge" : "Watching for the Least Frequent Digit";
@@ -719,10 +807,14 @@ public sealed partial class StrategyViewModel : ObservableObject, IDisposable
             error = "Enter a Base Stake above 0.";
         else if (Cents(stake) != stake)
             error = "The Base Stake can have at most two decimals.";
-        else if (!TryParseAmount(WaitingTime, out var waiting) || waiting <= 0)
+        else if (IsWaitingTimeUsed && (!TryParseAmount(WaitingTime, out var waiting) || waiting <= 0))
             error = "Enter a Waiting Time.";
-        else if (WaitingSpan(waiting) is var span && (span < MinWaitingTime || span > MaxWaitingTime))
+        else if (IsWaitingTimeUsed && WaitingSpan(Amount(WaitingTime)) is var span && (span < MinWaitingTime || span > MaxWaitingTime))
             error = "The Waiting Time must be from 1 minute to 24 hours.";
+        else if (IsLowFrequencyStrategy && !TimelineLengths.Contains(LowFrequencyTimelineLength))
+            error = "Choose a Timeline Length.";
+        else if (IsLowFrequencyStrategy && !FrequencyThresholdTable.TryParse(FrequencyThreshold, out _))
+            error = "The Frequency Threshold must be above 0% and below 100%.";
         else if (Duration is < 1 or > 10)
             error = "The Duration must be from 1 to 10 ticks.";
         else if (MinimumAbsence is < 5 or > 10)
@@ -768,6 +860,8 @@ public sealed partial class StrategyViewModel : ObservableObject, IDisposable
         return minutes > MaxWaitingTime.TotalMinutes * 2 ? MaxWaitingTime * 2 : TimeSpan.FromMinutes(minutes);
     }
 
+    private static decimal Amount(string text) => TryParseAmount(text, out var value) ? value : 0m;
+
     /// <summary>Accepts a dot or a comma as decimal separator, whatever the system's culture.</summary>
     private static bool TryParseAmount(string text, out decimal value) =>
         decimal.TryParse(text?.Trim().Replace(',', '.'), NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out value);
@@ -794,6 +888,11 @@ public sealed partial class StrategyViewModel : ObservableObject, IDisposable
         LossLimit = _settings.GetString(SettingKeys.StrategyLossLimit) ?? LossLimit;
         MinimumEdge = _settings.GetString(SettingKeys.StrategyMinimumEdge) ?? MinimumEdge;
         _modelKind = _settings.GetString(SettingKeys.StrategyModel) ?? "";
+        _thresholds.Restore(_settings);
+        if (int.TryParse(_settings.GetString(SettingKeys.StrategyLowFrequencyTimelineLength), CultureInfo.InvariantCulture, out var length)
+            && TimelineLengths.Contains(length))
+            LowFrequencyTimelineLength = length;
+        FrequencyThreshold = _thresholds.Text(LowFrequencyTimelineLength);
     }
 
     private void SaveSettings()
@@ -812,6 +911,8 @@ public sealed partial class StrategyViewModel : ObservableObject, IDisposable
         _settings.SetString(SettingKeys.StrategyMinimumEdge, MinimumEdge.Trim());
         if (ChosenModel is { } model)
             _settings.SetString(SettingKeys.StrategyModel, model.Description.Kind);
+        _settings.SetString(SettingKeys.StrategyLowFrequencyTimelineLength, LowFrequencyTimelineLength.ToString(CultureInfo.InvariantCulture));
+        _thresholds.Save(_settings);
     }
 
     private static partial class Log
@@ -838,6 +939,10 @@ public sealed partial class StrategyViewModel : ObservableObject, IDisposable
 
         [LoggerMessage(Level = LogLevel.Error, Message = "The model failed ({Error}): the Strategy stops")]
         public static partial void ModelFailed(ILogger logger, string error);
+
+        [LoggerMessage(Level = LogLevel.Information,
+            Message = "Low Frequency Strategy: the Trading Block from {Block:yyyy-MM-dd HH:mm} UTC has its random moment at {Moment:HH:mm:ss} UTC")]
+        public static partial void BlockMoment(ILogger logger, DateTime block, DateTime moment);
 
         [LoggerMessage(Level = LogLevel.Information, Message = "Strategy paused: the feed is not live")]
         public static partial void Paused(ILogger logger);

@@ -110,6 +110,12 @@
                     ItemsSource="{Binding Periods}" SelectedItem="{Binding AveragePeriod}"
                     ItemDisplayBinding="{Binding ., StringFormat='{0} jumps', x:DataType=x:Int32}" />
 
+            <Label Grid.Row="4" Text="Frequency threshold" IsVisible="{Binding IsLowFrequencyStrategy}" />
+            <HorizontalStackLayout Grid.Row="4" Grid.Column="1" Spacing="8" IsVisible="{Binding IsLowFrequencyStrategy}">
+                <Entry Text="{Binding FrequencyThreshold}" WidthRequest="80" Keyboard="Numeric" />
+                <Label Text="% or less, for this timeline length" TextColor="{x:Static ui:Palette.Muted}" />
+            </HorizontalStackLayout>
+
             <Label Grid.Row="3" Text="Model" IsVisible="{Binding IsModelStrategy}" />
             <HorizontalStackLayout Grid.Row="3" Grid.Column="1" Spacing="8" IsVisible="{Binding IsModelStrategy}">
                 <Picker WidthRequest="200" ItemsSource="{Binding ModelTitles}" SelectedIndex="{Binding ModelIndex}" />
@@ -122,8 +128,15 @@
                 <Label Text="% of the stake" TextColor="{x:Static ui:Palette.Muted}" />
             </HorizontalStackLayout>
 
-            <Label Grid.Column="2" Text="Waiting time" />
-            <HorizontalStackLayout Grid.Column="3" Spacing="8">
+            <Label Grid.Column="2" Text="Seed" IsVisible="{Binding IsLowFrequencyStrategy}" />
+            <HorizontalStackLayout Grid.Column="3" Spacing="8" IsVisible="{Binding IsLowFrequencyStrategy}">
+                <Entry Text="{Binding Seed}" WidthRequest="70" Keyboard="Numeric" />
+                <Label Text="one Contract per 8-hour UTC block; the same seed draws the same random moments"
+                       TextColor="{x:Static ui:Palette.Muted}" />
+            </HorizontalStackLayout>
+
+            <Label Grid.Column="2" Text="Waiting time" IsVisible="{Binding IsWaitingTimeUsed}" />
+            <HorizontalStackLayout Grid.Column="3" Spacing="8" IsVisible="{Binding IsWaitingTimeUsed}">
                 <Entry Text="{Binding WaitingTime}" WidthRequest="70" Keyboard="Numeric" />
                 <Picker WidthRequest="100" ItemsSource="{Binding WaitingUnits}" SelectedItem="{Binding WaitingUnit}" />
                 <Label Text="0 judges the rule alone" TextColor="{x:Static ui:Palette.Muted}" />

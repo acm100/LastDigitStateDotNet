@@ -67,6 +67,8 @@ public enum StrategyKind
     OverUnder,
     /// <summary>The Model Strategy: buys the Contract a model of the digit study gives the best expected profit.</summary>
     Model,
+    /// <summary>The Low Frequency Strategy: one Differs Contract per 8-hour Trading Block, on a rare enough digit.</summary>
+    LowFrequency,
 }
 
 /// <summary>Whether a Contract wins when the last digit differs from, or matches, the predicted digit.</summary>

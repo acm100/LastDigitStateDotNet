@@ -103,11 +103,29 @@
                     ItemsSource="{Binding Durations}" SelectedItem="{Binding Duration}"
                     ItemDisplayBinding="{Binding ., StringFormat='{0} ticks', x:DataType=x:Int32}" />
 
-            <Label Grid.Row="5" Text="Waiting time" />
-            <HorizontalStackLayout Grid.Row="5" Grid.Column="1" Spacing="8">
+            <Label Grid.Row="5" Text="Waiting time" IsVisible="{Binding IsWaitingTimeUsed}" />
+            <HorizontalStackLayout Grid.Row="5" Grid.Column="1" Spacing="8" IsVisible="{Binding IsWaitingTimeUsed}">
                 <Entry Text="{Binding WaitingTime}" WidthRequest="80" Keyboard="Numeric" />
                 <Picker WidthRequest="110" ItemsSource="{Binding WaitingUnits}" SelectedItem="{Binding WaitingUnit}" />
                 <Label Text="after each Contract settles" TextColor="{x:Static ui:Palette.Muted}" />
+            </HorizontalStackLayout>
+
+            <Label Grid.Row="5" Text="Trading blocks" IsVisible="{Binding IsLowFrequencyStrategy}" />
+            <Label Grid.Row="5" Grid.Column="1" IsVisible="{Binding IsLowFrequencyStrategy}" TextColor="{x:Static ui:Palette.Muted}"
+                   Text="At most one Contract per 8-hour UTC block (00–08, 08–16, 16–24), from a random moment in it; no Waiting Time" />
+
+            <Label Grid.Row="6" Text="Timeline length" IsVisible="{Binding IsLowFrequencyStrategy}" />
+            <HorizontalStackLayout Grid.Row="6" Grid.Column="1" Spacing="8" IsVisible="{Binding IsLowFrequencyStrategy}">
+                <Picker WidthRequest="120" ItemsSource="{Binding TimelineLengths}" SelectedItem="{Binding LowFrequencyTimelineLength}"
+                        ItemDisplayBinding="{Binding ., StringFormat='{0} ticks', x:DataType=x:Int32}" />
+                <Label Text="its own, not the bar's: the digits are counted over these ticks" TextColor="{x:Static ui:Palette.Muted}" />
+            </HorizontalStackLayout>
+
+            <Label Grid.Row="7" Text="Frequency threshold" IsVisible="{Binding IsLowFrequencyStrategy}" />
+            <HorizontalStackLayout Grid.Row="7" Grid.Column="1" Spacing="8" IsVisible="{Binding IsLowFrequencyStrategy}">
+                <Entry Text="{Binding FrequencyThreshold}" WidthRequest="80" Keyboard="Numeric" />
+                <Label Text="% or less for the least frequent digit triggers Differs on it (each timeline length keeps its own)"
+                       TextColor="{x:Static ui:Palette.Muted}" />
             </HorizontalStackLayout>
 
             <Label Grid.Row="6" Text="Minimum absence" IsVisible="{Binding IsDoubleStrategy}" />

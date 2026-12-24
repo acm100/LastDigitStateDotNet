@@ -38,6 +38,13 @@ public static class SettingKeys
 
     /// <summary>The Model Strategy's chosen model, by its kind ("frequency", "logistic", "gru").</summary>
     public const string StrategyModel = "strategy_model";
+
+    /// <summary>The Low Frequency Strategy's own Timeline Length.</summary>
+    public const string StrategyLowFrequencyTimelineLength = "strategy_low_frequency_timeline_length";
+
+    /// <summary>The Low Frequency Strategy's Frequency Threshold, in percent, for one Timeline Length.</summary>
+    public static string StrategyFrequencyThreshold(int timelineLength) =>
+        $"strategy_frequency_threshold_{timelineLength.ToString(System.Globalization.CultureInfo.InvariantCulture)}";
 }
 
 /// <summary>Puts text on the system clipboard.</summary>

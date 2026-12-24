@@ -34,6 +34,7 @@ public sealed partial class BacktestViewModel : ObservableObject, IDisposable
     private Task _running = Task.CompletedTask;
     private (string Symbol, DateOnly From, DateOnly To, LoadedTicks Ticks)? _cache;
     private bool _disposed;
+    private readonly FrequencyThresholdTable _thresholds = new();
 
     public BacktestViewModel(
         BarViewModel bar,
@@ -163,6 +164,8 @@ public sealed partial class BacktestViewModel : ObservableObject, IDisposable
                 OnPropertyChanged(nameof(IsModelStrategy));
                 OnPropertyChanged(nameof(IsRuleStrategy));
                 OnPropertyChanged(nameof(IsContractTypeChoosable));
+                OnPropertyChanged(nameof(IsLowFrequencyStrategy));
+                OnPropertyChanged(nameof(IsWaitingTimeUsed));
                 OnDurationsChanged();
                 return;
             }
@@ -191,6 +194,30 @@ public sealed partial class BacktestViewModel : ObservableObject, IDisposable
     public bool IsRuleStrategy => !IsModelStrategy;
 
     public bool IsContractTypeChoosable => Strategy is StrategyKind.Double or StrategyKind.DigitDrought;
+
+    public bool IsLowFrequencyStrategy => Strategy == StrategyKind.LowFrequency;
+
+    /// <summary>Whether the Waiting Time applies: not to the Low Frequency Strategy, whose Trading Blocks replace it.</summary>
+    public bool IsWaitingTimeUsed => !IsLowFrequencyStrategy;
+
+    /// <summary>The Low Frequency Strategy's Frequency Threshold, in percent, for the Timeline Length; each length keeps its own.</summary>
+    [ObservableProperty]
+    public partial string FrequencyThreshold { get; set; } = "7.5";
+
+    /// <summary>Draws the Low Frequency Strategy's random moments: the same seed gives the same moments and result.</summary>
+    [ObservableProperty]
+    public partial string Seed { get; set; } = "1";
+
+    partial void OnTimelineLengthChanged(int value) => FrequencyThreshold = _thresholds.Text(value);
+
+    partial void OnFrequencyThresholdChanged(string value)
+    {
+        if (FrequencyThresholdTable.TryParse(value, out var percent))
+            _thresholds[TimelineLength] = percent;
+        Validate();
+    }
+
+    partial void OnSeedChanged(string value) => Validate();
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ContractTypeText))]
@@ -355,8 +382,8 @@ public sealed partial class BacktestViewModel : ObservableObject, IDisposable
     }
 
     /// <summary>
-    /// Runs every Strategy with these settings: Double and Digit Drought with the chosen contract type, Over/Under, and
-    /// every model of the index at this Duration.
+    /// Runs every Strategy with these settings: Double and Digit Drought with the chosen contract type, Over/Under, Low
+    /// Frequency, and every model of the index at this Duration.
     /// </summary>
     [RelayCommand]
     private Task RunAll()
@@ -371,6 +398,7 @@ public sealed partial class BacktestViewModel : ObservableObject, IDisposable
             new(StrategyKind.Double, ChosenType, null),
             new(StrategyKind.DigitDrought, ChosenType, null),
             new(StrategyKind.OverUnder, ContractType.Over, null),
+            new(StrategyKind.LowFrequency, ContractType.Differs, null),
             .. FittingModels.Select(m => new Candidate(StrategyKind.Model, ContractType.Differs, m)),
         ];
         return RunAsync(all);
@@ -468,6 +496,7 @@ public sealed partial class BacktestViewModel : ObservableObject, IDisposable
         var absence = MinimumAbsence;
         var period = AveragePeriod;
         var edge = Amount(MinimumEdge) / 100m;
+        var low = new LowFrequencySettings(_thresholds[timelineLength], ParseSeed(Seed) ?? 1);
         var span = $"{from:yyyy-MM-dd} – {to:yyyy-MM-dd}";
 
         using var run = new CancellationTokenSource();
@@ -488,14 +517,16 @@ public sealed partial class BacktestViewModel : ObservableObject, IDisposable
             foreach (var candidate in candidates)
             {
                 var title = Title(candidate);
-                var described = Describe(candidate, settings, timelineLength, absence, period, edge);
-                var pick = Pick(candidate, ticks, payouts, timelineLength, absence, period, edge);
+                // The Low Frequency Strategy's Trading Blocks replace the Waiting Time.
+                var used = candidate.Kind == StrategyKind.LowFrequency ? settings with { WaitingTime = TimeSpan.Zero } : settings;
+                var described = Describe(candidate, used, timelineLength, absence, period, edge, low);
+                var pick = Pick(candidate, ticks, payouts, timelineLength, absence, period, edge, low);
                 var progress = new UiProgress(_ui, share => ProgressText = $"{title}: {share:P0}");
                 BacktestRunViewModel row;
                 try
                 {
                     var result = await Task.Run(
-                        () => Backtester.Run(ticks.Ticks, ticks.Start, pick, settings, payouts, progress, run.Token), run.Token);
+                        () => Backtester.Run(ticks.Ticks, ticks.Start, pick, used, payouts, progress, run.Token), run.Token);
                     row = new BacktestRunViewModel(symbol, title, described, span, result, null);
                     Log.Ran(_logger, title, described, symbol, span, result.Count, result.Wins, result.NetProfit);
                 }
@@ -559,9 +590,14 @@ public sealed partial class BacktestViewModel : ObservableObject, IDisposable
         return loaded;
     }
 
+    /// <summary>The Low Frequency Strategy's Frequency Threshold (percent) and the seed of its random moments.</summary>
+    private sealed record LowFrequencySettings(decimal Threshold, int Seed);
+
     private static Func<int, StrategyPick?> Pick(Candidate candidate, LoadedTicks ticks, IReadOnlyDictionary<DigitContract, decimal> payouts,
-        int timelineLength, int absence, int period, decimal edge) => candidate.Kind switch
+        int timelineLength, int absence, int period, decimal edge, LowFrequencySettings low) => candidate.Kind switch
         {
+            StrategyKind.LowFrequency => StrategyPicks.LowFrequency(ticks.Ticks, timelineLength, low.Threshold,
+                new TradingBlocks(new Random(low.Seed), ticks.Ticks[ticks.Start].QuoteTime)),
             StrategyKind.Double => StrategyPicks.Double(ticks.Ticks, candidate.Type, timelineLength, absence),
             StrategyKind.DigitDrought => StrategyPicks.DigitDrought(ticks.Ticks, candidate.Type, timelineLength, period),
             StrategyKind.OverUnder => StrategyPicks.OverUnder(ticks.Ticks, timelineLength),
@@ -572,10 +608,11 @@ public sealed partial class BacktestViewModel : ObservableObject, IDisposable
         ? $"Model · {candidate.Model!.Description.Title}"
         : StrategyNames.Of(candidate.Kind);
 
-    private static string Describe(Candidate candidate, BacktestSettings settings, int timelineLength, int absence, int period, decimal edge)
+    private static string Describe(Candidate candidate, BacktestSettings settings, int timelineLength, int absence, int period, decimal edge,
+        LowFrequencySettings low)
     {
         var parts = new List<string>();
-        if (candidate.Kind is StrategyKind.Double or StrategyKind.DigitDrought)
+        if (candidate.Kind is StrategyKind.Double or StrategyKind.DigitDrought or StrategyKind.LowFrequency)
             parts.Add(candidate.Type.ToString());
         parts.Add($"{settings.Duration}t");
         if (candidate.Kind != StrategyKind.Model)
@@ -586,7 +623,10 @@ public sealed partial class BacktestViewModel : ObservableObject, IDisposable
             parts.Add($"period {period}");
         if (candidate.Kind == StrategyKind.Model)
             parts.Add($"edge {edge:P1}");
-        parts.Add(settings.WaitingTime == TimeSpan.Zero ? "no wait"
+        if (candidate.Kind == StrategyKind.LowFrequency)
+            parts.Add($"≤ {low.Threshold.ToString("0.###", CultureInfo.InvariantCulture)}% · one per 8 h block · seed {low.Seed}");
+        else
+            parts.Add(settings.WaitingTime == TimeSpan.Zero ? "no wait"
             : settings.WaitingTime.TotalHours >= 1 && settings.WaitingTime.TotalMinutes % 60 == 0 ? $"wait {settings.WaitingTime.TotalHours:0.##} h"
             : $"wait {settings.WaitingTime.TotalMinutes:0.##} min");
         parts.Add($"stake {settings.BaseStake:0.00}" + (settings.WinCompounding ? " compounding" : ""));
@@ -613,8 +653,12 @@ public sealed partial class BacktestViewModel : ObservableObject, IDisposable
             error = "Enter a Base Stake above 0.";
         else if (Math.Floor(stake * 100m) / 100m != stake)
             error = "The Base Stake can have at most two decimals.";
-        else if (!TryParseAmount(WaitingTime, out var waiting) || WaitingSpan(waiting) > MaxWaitingTime)
+        else if (IsWaitingTimeUsed && (!TryParseAmount(WaitingTime, out var waiting) || WaitingSpan(waiting) > MaxWaitingTime))
             error = "The Waiting Time must be from 0 to 24 hours.";
+        else if (IsLowFrequencyStrategy && !FrequencyThresholdTable.TryParse(FrequencyThreshold, out _))
+            error = "The Frequency Threshold must be above 0% and below 100%.";
+        else if (IsLowFrequencyStrategy && ParseSeed(Seed) is null)
+            error = "The Seed must be a whole number from 0.";
         else if (LossLimitEnabled && (!TryParseAmount(LossLimit, out var limit) || limit <= 0))
             error = "Enter a Loss Limit above 0, or switch it off.";
         else if (IsModelStrategy && (!TryParseAmount(MinimumEdge, out var edge) || edge > MaxMinimumEdge))
@@ -632,6 +676,9 @@ public sealed partial class BacktestViewModel : ObservableObject, IDisposable
         var minutes = (double)value * (WaitingUnit == WaitingUnit.Hours ? 60 : 1);
         return minutes > MaxWaitingTime.TotalMinutes * 2 ? MaxWaitingTime * 2 : TimeSpan.FromMinutes(minutes);
     }
+
+    private static int? ParseSeed(string text) =>
+        int.TryParse(text?.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var seed) ? seed : null;
 
     private static decimal Amount(string text) => TryParseAmount(text, out var value) ? value : 0m;
 
@@ -663,6 +710,12 @@ public sealed partial class BacktestViewModel : ObservableObject, IDisposable
         LossLimit = settings.GetString(SettingKeys.StrategyLossLimit) ?? LossLimit;
         MinimumEdge = settings.GetString(SettingKeys.StrategyMinimumEdge) ?? MinimumEdge;
         _modelKind = settings.GetString(SettingKeys.StrategyModel) ?? "";
+        _thresholds.Restore(settings);
+        if (Strategy == StrategyKind.LowFrequency
+            && int.TryParse(settings.GetString(SettingKeys.StrategyLowFrequencyTimelineLength), CultureInfo.InvariantCulture, out var length)
+            && TimelineLengths.Contains(length))
+            TimelineLength = length;
+        FrequencyThreshold = _thresholds.Text(TimelineLength);
     }
 
     /// <summary>Reports progress on the UI thread, at most once per whole percent.</summary>

@@ -28,6 +28,7 @@ public sealed class StrategyViewModelTests : IAsyncDisposable
     private readonly TradeModeViewModel _trade;
     private StrategyViewModel? _vm;
     private int _second;
+    private Random _random = new FixedRandom(0);   // the Low Frequency Strategy's moments: at the start of each block
 
     public StrategyViewModelTests()
     {
@@ -40,7 +41,7 @@ public sealed class StrategyViewModelTests : IAsyncDisposable
     private StrategyViewModel Vm => _vm ??= NewWindow();
 
     private StrategyViewModel NewWindow() => new(_bar, _trade, _recorder, _settings, new FakeFolderOpener(), new ImmediateDispatcher(),
-        _time, _log, _models, _payouts);
+        _time, _log, _models, _payouts, _random);
 
     private ScriptedConnection Deriv => _gateway.Latest!;
 
@@ -547,6 +548,133 @@ public sealed class StrategyViewModelTests : IAsyncDisposable
         Assert.Equal((true, "2.50", true, 3, "4", WaitingUnit.Hours, false, "30", 8, StrategyKind.DigitDrought, 10),
             (next.IsMatches, next.BaseStake, next.WinCompounding, next.Duration, next.WaitingTime, next.WaitingUnit,
                 next.LossLimitEnabled, next.LossLimit, next.MinimumAbsence, next.Strategy, next.AveragePeriod));
+    }
+
+    // ---- Low Frequency Strategy ----------------------------------------------------------------
+    // The clock starts at 12:00 UTC, in the 08–16 block. SevenIsRareWithDouble: 7 is 2 of 191 Ticks, about 1%.
+
+    private Task RunningLowFrequency(Action<StrategyViewModel>? setUp = null) => Running(setUp: vm =>
+    {
+        vm.Strategy = StrategyKind.LowFrequency;
+        setUp?.Invoke(vm);
+    });
+
+    [Fact]
+    public async Task The_Low_Frequency_Strategy_buys_Differs_on_the_rare_digit_from_the_blocks_random_moment_on()
+    {
+        _random = new FixedRandom(0.5);   // halfway through 12:00–16:00: 14:00
+        await RunningLowFrequency();
+
+        Pass(TimeSpan.FromHours(2) - TimeSpan.FromSeconds(4));
+        Assert.Empty(Deriv.Orders);
+        Assert.StartsWith("Waiting for this block's random moment", Vm.StateText);
+
+        Pass(TimeSpan.FromSeconds(4));
+        Assert.Equal(new ContractOrder("R_100", ContractType.Differs, 7, 1, 1.00m), Assert.Single(Deriv.Orders));
+        Assert.Contains(_log.Lines, m => m.Contains("random moment at 14:00:00 UTC", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task It_buys_once_per_block_and_again_in_the_next_one()
+    {
+        await RunningLowFrequency();
+        LiveTick(1);
+        Deriv.Win(0.09m, _time.GetUtcNow());
+
+        Pass(TimeSpan.FromMinutes(30));
+        Assert.Single(Deriv.Orders);
+        Assert.StartsWith("Done for this block", Vm.StateText);
+
+        Pass(TimeSpan.FromHours(4));   // past 16:00, whose moment is at its start
+        Assert.Equal(2, Deriv.Orders.Count);
+    }
+
+    [Fact]
+    public async Task A_rejected_buy_uses_up_the_block()
+    {
+        await RunningLowFrequency();
+        LiveTick(1);
+
+        Deriv.Reject("Trading is suspended.", _time.GetUtcNow());
+        Pass(TimeSpan.FromMinutes(30));
+
+        Assert.True(Vm.IsRunning);
+        Assert.Single(Deriv.Orders);
+        Pass(TimeSpan.FromHours(4));
+        Assert.Equal(2, Deriv.Orders.Count);
+    }
+
+    [Fact]
+    public async Task A_digit_above_the_Frequency_Threshold_buys_nothing()
+    {
+        await RunningLowFrequency(vm => vm.FrequencyThreshold = "0.5");   // 7 stays near 1% (2 of 191, then filler ticks)
+
+        Pass(TimeSpan.FromMinutes(1));
+
+        Assert.Empty(Deriv.Orders);
+        Assert.StartsWith("Watching for a digit at or below 0.5%", Vm.StateText);
+    }
+
+    [Fact]
+    public async Task Its_Contracts_are_recorded_under_the_Low_Frequency_Strategy()
+    {
+        await RunningLowFrequency();
+        LiveTick(1);
+
+        Deriv.Win(0.09m, _time.GetUtcNow());
+
+        Assert.Equal(StrategyKind.LowFrequency, Assert.Single(_recorder.Records).Strategy);
+        Assert.Equal("Low Frequency", StrategyNames.Of(StrategyKind.LowFrequency));
+    }
+
+    [Fact]
+    public async Task The_Waiting_Time_and_the_contract_type_do_not_apply_to_it()
+    {
+        await Ready(SevenIsRareWithDouble());
+        Vm.WaitingTime = "";
+
+        Vm.Strategy = StrategyKind.LowFrequency;
+
+        Assert.False(Vm.IsWaitingTimeUsed);
+        Assert.False(Vm.IsContractTypeChoosable);
+        Assert.True(Vm.CanStart, Vm.ValidationError);
+        Vm.Strategy = StrategyKind.Double;
+        Assert.Equal("Enter a Waiting Time.", Vm.ValidationError);
+    }
+
+    [Fact]
+    public async Task A_threshold_must_be_above_0_and_below_100_percent()
+    {
+        await Ready(SevenIsRareWithDouble());
+        Vm.Strategy = StrategyKind.LowFrequency;
+
+        Vm.FrequencyThreshold = "0";
+        Assert.False(Vm.CanStart);
+        Vm.FrequencyThreshold = "100";
+        Assert.False(Vm.CanStart);
+        Vm.FrequencyThreshold = "6,5";
+        Assert.True(Vm.CanStart, Vm.ValidationError);
+    }
+
+    [Fact]
+    public async Task Each_Timeline_Length_keeps_its_own_threshold_and_both_are_remembered()
+    {
+        await RunningLowFrequency(vm =>
+        {
+            Assert.Equal((1000, "7.5"), (vm.LowFrequencyTimelineLength, vm.FrequencyThreshold));
+            vm.LowFrequencyTimelineLength = 250;
+            Assert.Equal("6.5", vm.FrequencyThreshold);
+            vm.FrequencyThreshold = "6";
+            vm.LowFrequencyTimelineLength = 50;
+            Assert.Equal("5.2", vm.FrequencyThreshold);
+            vm.LowFrequencyTimelineLength = 250;
+        });
+
+        using var next = NewWindow();
+
+        Assert.Equal((StrategyKind.LowFrequency, 250, "6"), (next.Strategy, next.LowFrequencyTimelineLength, next.FrequencyThreshold));
+        next.LowFrequencyTimelineLength = 1000;
+        Assert.Equal("7.5", next.FrequencyThreshold);
     }
 
     // ---- Digit Drought Strategy ---------------------------------------------------------------

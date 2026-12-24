@@ -4,7 +4,7 @@ namespace LastDigit.Core;
 public sealed record StrategyPick(ContractType Type, int Digit);
 
 /// <summary>
-/// The trigger rules of the Double, Digit Drought and Over/Under Strategies (docs/specs/strategy.md), shared by the
+/// The trigger rules of the Double, Digit Drought, Over/Under and Low Frequency Strategies (docs/specs/strategy.md), shared by the
 /// live Strategy and the backtest. Each judges the Tick Window as it stands at the Tick at <c>newest</c>: the Ticks from
 /// <c>first</c> to <c>newest</c> of <c>ticks</c>, oldest first. The live Strategy passes the bar's whole Tick Window; the
 /// backtest passes its replayed Ticks with the window's 1000 Ticks ending at <c>newest</c>.
@@ -64,6 +64,28 @@ public static class StrategyRules
         if (AreLeastFrequent(counts, 7, 9))
             return new StrategyPick(ContractType.Under, 7);
         return null;
+    }
+
+    /// <summary>
+    /// The Low Frequency Strategy's digit for the Tick at <paramref name="newest"/>, or null: the Least Frequent Digit
+    /// over the newest Timeline Length Ticks (this one included), if its Digit Frequency is at or below
+    /// <paramref name="thresholdPercent"/>. Its Trading Blocks are checked apart (<see cref="TradingBlocks"/>).
+    /// </summary>
+    public static int? LowFrequencyDigit(IReadOnlyList<Tick> ticks, int first, int newest, int timelineLength, decimal thresholdPercent)
+    {
+        var held = newest - first + 1;
+        if (held < 1)
+            return null;
+        var span = Math.Min(timelineLength, held);
+        var counts = DigitCounts(ticks, newest - span + 1, newest + 1);
+        var least = 0;
+        for (var d = 1; d < 10; d++)
+        {
+            if (counts[d] < counts[least])
+                least = d;
+        }
+        // count / span ≤ threshold / 100, in whole numbers: 75 of 1000 is 7.5% and triggers at 7.5%.
+        return counts[least] * 100m <= thresholdPercent * span ? least : null;
     }
 
     /// <summary>How many Ticks in [<paramref name="from"/>, <paramref name="to"/>) end in each digit 0–9.</summary>

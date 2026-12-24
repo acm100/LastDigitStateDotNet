@@ -52,6 +52,7 @@ public static class StrategyNames
         StrategyKind.DigitDrought => "Digit Drought",
         StrategyKind.OverUnder => "Over/Under",
         StrategyKind.Model => "Model",
+        StrategyKind.LowFrequency => "Low Frequency",
         _ => "Double",
     };
 }

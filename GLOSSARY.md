@@ -136,6 +136,18 @@ _Avoid_: Target digit, landing spot, blocked digit
 The **Strategy** that buys Over 2 when 0, 1 and 2 are each less frequent than every other digit over the **Timeline Length**, and Under 7 when 7, 8 and 9 are; a tie with another digit buys nothing. It triggers on the first live **Tick** where either holds, whatever that **Tick**'s **Last Digit**.
 _Avoid_: Barrier strategy, high/low strategy
 
+**Low Frequency Strategy**:
+The **Strategy** that buys at most one Differs **Contract** per **Trading Block**: from a random moment in the block on, the first live **Tick** at which the **Least Frequent Digit**'s **Digit Frequency** is at or below the **Frequency Threshold** triggers a Differs **Contract** on that digit. A block without such a **Tick** passes without a **Contract**.
+_Avoid_: Rare digit strategy, eight-hour strategy, random strategy
+
+**Trading Block**:
+One of the three 8-hour periods of a UTC day (00–08, 08–16, 16–24) in which the **Low Frequency Strategy** buys at most one **Contract**.
+_Avoid_: Slot, session, window, shift
+
+**Frequency Threshold**:
+The **Digit Frequency** at or below which the **Least Frequent Digit** triggers the **Low Frequency Strategy**, set per **Timeline Length**: by default 5.2% for 50 **Ticks**, 5.5% for 100, 6.5% for 250, 6.8% for 500, 7% for 750 and 7.5% for 1000.
+_Avoid_: Cut-off, limit, trigger level
+
 **Base Stake**:
 The **Stake** the user sets for the **Strategy**. With **Win Compounding** the **Stake** grows from it; otherwise every **Contract** uses it.
 _Avoid_: Initial amount, unit

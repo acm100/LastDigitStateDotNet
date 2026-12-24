@@ -22,6 +22,23 @@ public static class StrategyPicks
         i => StrategyRules.OverUnder(ticks, StrategyRules.WindowStart(i), i, timelineLength);
 
     /// <summary>
+    /// The Low Frequency Strategy: Differs on the Least Frequent Digit when its Digit Frequency is at or below
+    /// <paramref name="thresholdPercent"/>, at most once per Trading Block and not before the block's random moment
+    /// (<paramref name="blocks"/>, judged on each Tick's Quote Time). A pick uses up its block, as a buy does.
+    /// </summary>
+    public static Func<int, StrategyPick?> LowFrequency(IReadOnlyList<Tick> ticks, int timelineLength, decimal thresholdPercent,
+        TradingBlocks blocks) =>
+        i =>
+        {
+            var time = ticks[i].QuoteTime;
+            if (!blocks.MayBuy(time)
+                || StrategyRules.LowFrequencyDigit(ticks, StrategyRules.WindowStart(i), i, timelineLength, thresholdPercent) is not { } digit)
+                return null;
+            blocks.Use(time);
+            return new StrategyPick(ContractType.Differs, digit);
+        };
+
+    /// <summary>
     /// The Model Strategy: the priced Contract at <paramref name="duration"/> its model gives the best expected profit,
     /// if that is at least <paramref name="minimumEdge"/> (a share of the Stake).
     /// </summary>

@@ -147,7 +147,7 @@ A fourth **Strategy**, "Model" in the combo box, specified in docs/specs/model-s
 
 ## Addendum: the Backtest window
 
-A **Backtest** window, opened from a bar button (↺) and the right-click menu, replays any of the four **Strategies** over the **Ticks** the digit study collected (`digitstudy collect`, in the research folder beside the logs). It lifts "Backtesting the Strategy" from Out of Scope, on the collected days rather than the Day History.
+A **Backtest** window, opened from a bar button (↺) and the right-click menu, replays any of the five **Strategies** over the **Ticks** the digit study collected (`digitstudy collect`, in the research folder beside the logs). It lifts "Backtesting the Strategy" from Out of Scope, on the collected days rather than the Day History.
 
 - **Rules.** The Double, Digit Drought and Over/Under trigger rules live in `StrategyRules` (Core), which both the live Strategy and the Backtest call; the Model Strategy's choice is `ContractChoices.Best` as before. Each **Tick** is judged on its own 1000-**Tick** Window, never a later **Tick**.
 - **Replay** (`Backtester`, as research/src/digitstudy/backtest.py): one **Contract** at a time, bought on a **Tick** and settled on the **Last Digit** of the **Tick** ending its **Duration**; the **Waiting Time** counts from that **Tick**'s **Quote Time** and may be 0 to judge the rule alone. A **Contract** a gap falls within (an interval longer than the median spacing) holds the next one back but isn't counted. Nothing is bought before 1000 **Ticks** fill the window; the day before the From day, when collected, fills it. On the collected R_100 **Ticks** it gives the digit study's own counts.
@@ -155,6 +155,21 @@ A **Backtest** window, opened from a bar button (↺) and the right-click menu, 
 - **Runs.** Run replays the chosen **Strategy**; Run all replays Double and Digit Drought (with the chosen contract type), Over/Under and every model of the index at the **Duration**. Each run is a row: **Contracts**, wins, win rate, the average **Break-even Rate** of the priced **Contracts**, the edge in percentage points, the one-sided binomial p-value (as the study's gate), net profit and the largest drawdown, with notes (unpriced, left out, a **Loss Limit** stop, a failure). Selecting a row shows its days. Save CSV writes its **Contracts** to `backtests/` in the research folder.
 - **Prices.** From the study's payout table (`payouts-{symbol}.csv`). A **Contract** without a price counts in the win rate, not in the profit or the **Break-even Rate**; the window says how many are priced and how to price the rest.
 - **Threads.** Loading and replaying run off the UI thread, with progress and Cancel; closing the window cancels a run and frees the models after it.
+
+## Addendum: the Low Frequency Strategy
+
+A fifth **Strategy**, "Low Frequency" in the combo box, decided with the user on 2026-12-24. It buys at most one Differs **Contract** per **Trading Block**, at a random moment, if the **Least Frequent Digit** is rare enough.
+
+- **Trading Blocks.** The UTC day has three: 00–08, 08–16 and 16–24. At most one **Contract** is bought in each, counted by the block it was bought in. The blocks replace the **Waiting Time**, which is hidden for this Strategy.
+- **Random moment.** For each block a moment is drawn uniformly over it. When Start is pressed mid-block, the moment is drawn over what is left of that block. Before the moment nothing is bought.
+- **Trigger.** From the moment on, on every live **Tick** while no **Contract** is open, it takes the **Least Frequent Digit** (smallest on a tie) over the newest **Timeline Length** **Ticks**, including that **Tick**, as the Digit Drought Strategy does. If its **Digit Frequency** is at or below the **Frequency Threshold**, it buys Differs on that digit. Otherwise it waits for the next **Tick**. If the block ends first, it buys nothing in that block.
+- **Frequency Threshold.** One per **Timeline Length**, editable, with the user's defaults: 50 → 5.2%, 100 → 5.5%, 250 → 6.5%, 500 → 6.8%, 750 → 7%, 1000 → 7.5%. "At or below" counts whole **Ticks**: 75 of 1000 (7.5%) triggers.
+- **Timeline Length.** The Strategy has its own (50–1000), not the bar's, so it can be set independently and backtested the same way.
+- **Contract.** Differs only, so the Differs/Matches toggle is hidden.
+- **Rejected buy.** A rejection uses up the block. The next chance is the next block's random moment.
+- **Shared.** Base Stake, Win Compounding, Duration, Loss Limit, automatic stops, statistics and records work as for the other Strategies. Records name the strategy "Low Frequency". The Timeline Length and the thresholds are remembered with the other settings.
+- **Backtest.** The Backtest window replays it: the blocks come from the **Ticks**' **Quote Times** and the random moments from a Seed setting (default 1). The same seed gives the same moments and the same result. Run all includes it.
+- **What to expect.** On random digits most **Ticks** qualify at short **Timeline Lengths** (about 76% at 50 **Ticks**, 29% at 250, 4% at 1000), so a block is rarely skipped and the trade comes soon after its moment. One **Contract** per block makes about 90 a month, far below the 10,000 per period the study's gate needs, so a Backtest can't show an edge with confidence. Differs on the Least Frequent Digit won 89.8% in the R_100 Backtest of the Digit Drought Strategy, against a **Break-even Rate** of 91.74%.
 
 ## Further Notes
 

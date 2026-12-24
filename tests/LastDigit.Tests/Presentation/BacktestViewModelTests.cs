@@ -118,12 +118,13 @@ public sealed class BacktestViewModelTests : IDisposable
 
         await Vm.RunAllCommand.ExecuteAsync(null);
 
-        Assert.Equal(["Model · gru model", "Model · frequency model", "Over/Under", "Digit Drought", "Double"], Vm.Runs.Select(r => r.Strategy));
+        Assert.Equal(["Model · gru model", "Model · frequency model", "Low Frequency", "Over/Under", "Digit Drought", "Double"],
+            Vm.Runs.Select(r => r.Strategy));
         Assert.Same(Vm.Runs[0], Vm.SelectedRun);
         Assert.Equal(0, Vm.Runs[0].Result!.Count);   // even odds never clear the Minimum Edge
         Assert.Contains("no Contract bought", Vm.Runs[0].Notes);
-        Assert.Equal(Vm.Runs[2].Result!.Count, Vm.Runs[2].Result!.Unpriced);   // Over/Under has no price
-        Assert.Equal("—", Vm.Runs[2].NetText);
+        Assert.Equal(Vm.Runs[3].Result!.Count, Vm.Runs[3].Result!.Unpriced);   // Over/Under has no price
+        Assert.Equal("—", Vm.Runs[3].NetText);
     }
 
     [Fact]
@@ -168,7 +169,41 @@ public sealed class BacktestViewModelTests : IDisposable
         Assert.Empty(Vm.Runs);
 
         await Vm.RunAllCommand.ExecuteAsync(null);
-        Assert.Equal(["Over/Under", "Digit Drought", "Double"], Vm.Runs.Select(r => r.Strategy));
+        Assert.Equal(["Low Frequency", "Over/Under", "Digit Drought", "Double"], Vm.Runs.Select(r => r.Strategy));
+    }
+
+    [Fact]
+    public async Task The_Low_Frequency_Strategy_replays_its_blocks_and_seeded_moments_without_a_Waiting_Time()
+    {
+        Vm.Strategy = StrategyKind.LowFrequency;
+        Vm.WaitingTime = "5";   // not used: the Trading Blocks space its Contracts
+        Vm.Seed = "7";
+
+        await Vm.RunCommand.ExecuteAsync(null);
+
+        var row = Assert.Single(Vm.Runs);
+        var ticks = _collected.All;
+        var expected = Backtester.Run(ticks, 999,
+            StrategyPicks.LowFrequency(ticks, 1000, 7.5m, new TradingBlocks(new Random(7), ticks[999].QuoteTime)),
+            new BacktestSettings(1, TimeSpan.Zero, 1m, false, null), _payouts.Payouts);
+        Assert.Equal(expected.Contracts.Select(c => (c.BoughtAt, c.Contract)), row.Result!.Contracts.Select(c => (c.BoughtAt, c.Contract)));
+        Assert.Equal("Differs · 1t · timeline 1000 · ≤ 7.5% · one per 8 h block · seed 7 · stake 1.00", row.Settings);
+    }
+
+    [Fact]
+    public void The_threshold_follows_the_Timeline_Length_and_the_Seed_must_be_a_whole_number()
+    {
+        Vm.Strategy = StrategyKind.LowFrequency;
+
+        Vm.TimelineLength = 250;
+        Assert.Equal("6.5", Vm.FrequencyThreshold);
+        Vm.Seed = "1.5";
+        Assert.Equal("The Seed must be a whole number from 0.", Vm.ValidationError);
+        Vm.Seed = "42";
+        Vm.FrequencyThreshold = "abc";
+        Assert.Equal("The Frequency Threshold must be above 0% and below 100%.", Vm.ValidationError);
+        Vm.FrequencyThreshold = "6";
+        Assert.True(Vm.CanRun, Vm.ValidationError);
     }
 
     [Theory]
